@@ -125,15 +125,17 @@ export function FuelPumpIcon({
   );
 }
 
+/** Points right; `down` or `left` turn it (the Summary's ◀ ▶ use `left`). */
 export function ChevronIcon({
   size = 16,
   color = colors.faint,
   down = false,
-}: IconProps & { down?: boolean }) {
+  left = false,
+}: IconProps & { down?: boolean; left?: boolean }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 16 16">
       <Path
-        d={down ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'}
+        d={down ? 'M3 6l5 5 5-5' : left ? 'M10 3l-5 5 5 5' : 'M6 3l5 5-5 5'}
         fill="none"
         stroke={color}
         strokeWidth={2}

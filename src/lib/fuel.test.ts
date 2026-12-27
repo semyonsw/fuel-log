@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { DEFAULT_DAY_START_MIN, setDayStart } from './dayStart';
 import { at, reading, refuel, trip } from './entries.fixtures';
 import { periodStart, rangeUsedById } from './entries';
 import {
@@ -19,6 +20,8 @@ import {
   tripFuelEstimate,
 } from './fuel';
 import { formatAmd } from './numbers';
+
+afterEach(() => setDayStart(DEFAULT_DAY_START_MIN));
 
 describe('latestPricePerLiter', () => {
   it('is undefined with no refuels', () => {
@@ -212,35 +215,64 @@ describe('tripFuelEstimate', () => {
 });
 
 describe('customPeriod', () => {
-  it('one day is [midnight, next midnight)', () => {
+  // Days start at 03:30 by default (lib/dayStart).
+  it('one day is [03:30, next 03:30)', () => {
     const [s, e] = customPeriod(at(16, 15, 0), at(16, 15, 0));
-    expect(s).toBe(at(16, 0, 0));
-    expect(e).toBe(at(17, 0, 0));
+    expect(s).toBe(at(16, 3, 30));
+    expect(e).toBe(at(17, 3, 30));
   });
 
   it('spans months', () => {
     const [s, e] = customPeriod(at(28, 12, 0, 8), at(3, 12, 0, 9));
-    expect(s).toBe(at(28, 0, 0, 8));
-    expect(e).toBe(at(4, 0, 0, 9));
+    expect(s).toBe(at(28, 3, 30, 8));
+    expect(e).toBe(at(4, 3, 30, 9));
   });
 
   it('swapped ends still make a valid range', () => {
-    const [s, e] = customPeriod(at(5, 0, 0), at(1, 0, 0));
-    expect(s).toBe(at(1, 0, 0));
-    expect(e).toBe(at(6, 0, 0));
+    const [s, e] = customPeriod(at(5, 12, 0), at(1, 12, 0));
+    expect(s).toBe(at(1, 3, 30));
+    expect(e).toBe(at(6, 3, 30));
+  });
+
+  it('a moment in the small hours belongs to the day before', () => {
+    const [s, e] = customPeriod(at(16, 2, 0), at(16, 2, 0));
+    expect(s).toBe(at(15, 3, 30));
+    expect(e).toBe(at(16, 3, 30));
   });
 
   it('shiftDay crosses month ends by calendar, not by 24 h', () => {
-    expect(shiftDay(at(31, 23, 0, 9), 1)).toBe(at(1, 0, 0, 10));
-    expect(shiftDay(at(1, 5, 0, 2), -1)).toBe(at(28, 0, 0, 1));
+    expect(shiftDay(at(31, 23, 0, 9), 1)).toBe(at(1, 3, 30, 10));
+    expect(shiftDay(at(1, 5, 0, 2), -1)).toBe(at(28, 3, 30, 1));
+    expect(shiftDay(at(1, 2, 0, 2), 0)).toBe(at(28, 3, 30, 1));
+  });
+
+  it('with the day starting at 00:00, days are calendar days', () => {
+    setDayStart(0);
+    const [s, e] = customPeriod(at(16, 2, 0), at(16, 2, 0));
+    expect(s).toBe(at(16, 0, 0));
+    expect(e).toBe(at(17, 0, 0));
   });
 });
 
 describe('clampCustomRange', () => {
-  const now = at(16, 19, 5);
   it('TO never passes today, FROM never passes TO', () => {
-    expect(clampCustomRange(at(1, 0, 0), at(20, 0, 0), now)).toEqual([at(1, 0, 0), at(16, 0, 0)]);
-    expect(clampCustomRange(at(15, 0, 0), at(10, 0, 0), now)).toEqual([at(10, 0, 0), at(10, 0, 0)]);
+    const now = at(16, 19, 5);
+    expect(clampCustomRange(at(1, 12, 0), at(20, 12, 0), now)).toEqual([
+      at(1, 3, 30),
+      at(16, 3, 30),
+    ]);
+    expect(clampCustomRange(at(15, 12, 0), at(10, 12, 0), now)).toEqual([
+      at(10, 3, 30),
+      at(10, 3, 30),
+    ]);
+  });
+
+  it("today is the app's today: at 02:00 TO stops at yesterday's date", () => {
+    const now = at(17, 2, 0);
+    expect(clampCustomRange(at(1, 12, 0), at(17, 12, 0), now)).toEqual([
+      at(1, 3, 30),
+      at(16, 3, 30),
+    ]);
   });
 });
 

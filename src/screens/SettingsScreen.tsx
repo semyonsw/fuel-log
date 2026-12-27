@@ -20,6 +20,7 @@ import { DayStartSection } from '../components/DayStartSection';
 import { OdometerSection } from '../components/OdometerSection';
 import { t } from '../i18n';
 import { SectionLabel } from '../components/ui';
+import { versionLabel } from '../lib/appVersion';
 import { effectiveKmPerLiter } from '../lib/fuel';
 import { useSettings } from '../state/settings';
 import { useLog } from '../state/store';
@@ -72,6 +73,8 @@ export function SettingsScreen() {
       <AiSection />
 
       <DataSection />
+
+      <Text style={styles.version}>{t('app.settings.version', { version: versionLabel() })}</Text>
     </ScrollView>
   );
 }
@@ -106,6 +109,13 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
     paddingVertical: spacing.md,
+  },
+  version: {
+    color: colors.muted,
+    fontFamily: fonts.num,
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: spacing.lg,
   },
   suffix: { color: colors.muted, fontFamily: fonts.ui, fontSize: 13, fontWeight: '600' },
   hint: {

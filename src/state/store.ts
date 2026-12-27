@@ -22,6 +22,13 @@
  * keeps only an array of objects that at least carry an id, a time and a kind;
  * the rest is dropped so one bad row does not cost the whole log.
  *
+ * ── THE ODOMETER RIDES ALONG ─────────────────────────────────────────────
+ *
+ * The odometer (purchase + weekly readings) lives in the same blob as the
+ * log: it is the user's data like the entries, backed up with them. A blob
+ * written before it existed has no `odometer` key and reads as "not set up";
+ * a bad one is cleaned by `sanitizeOdometer` the same way.
+ *
  * ── SELECTORS MUST BE STABLE ─────────────────────────────────────────────
  *
  * zustand 5 on React 19 compares selector results by identity, and a selector
@@ -32,8 +39,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { sanitizeEntries } from '../lib/sanitize';
-import type { Entry } from '../types';
+import { sanitizeEntries, sanitizeOdometer } from '../lib/sanitize';
+import type { Entry, Odometer, OdometerReading, OdometerSetup } from '../types';
 import { LOG_KEY, persistStorage } from './legacyStorage';
 
 export const STORAGE_KEY = LOG_KEY;
@@ -48,6 +55,14 @@ interface LogState {
   remove: (id: string) => void;
   /** Wholesale, for "Import → Replace" and "Import → Merge" (already merged by lib/backup). */
   setAll: (entries: Entry[]) => void;
+  odometer: Odometer;
+  /** Sets (or, with undefined, removes) the purchase; removing also drops the readings. */
+  setOdometerSetup: (setup: OdometerSetup | undefined) => void;
+  /** Adds a reading, or replaces the one with the same id (an edit). */
+  saveOdometerReading: (r: OdometerReading) => void;
+  removeOdometerReading: (id: string) => void;
+  /** Wholesale, for backup import. */
+  setOdometer: (odometer: Odometer) => void;
 }
 
 export const useLog = create<LogState>()(
@@ -64,18 +79,39 @@ export const useLog = create<LogState>()(
         ),
       remove: (id) => set((s) => ({ entries: s.entries.filter((x) => x.id !== id) })),
       setAll: (entries) => set({ entries }),
+      odometer: { readings: [] },
+      setOdometerSetup: (setup) =>
+        set((s) => ({
+          odometer: setup ? { ...s.odometer, setup } : { readings: [] },
+        })),
+      saveOdometerReading: (r) =>
+        set((s) => ({
+          odometer: {
+            ...s.odometer,
+            readings: [r, ...s.odometer.readings.filter((x) => x.id !== r.id)],
+          },
+        })),
+      removeOdometerReading: (id) =>
+        set((s) => ({
+          odometer: { ...s.odometer, readings: s.odometer.readings.filter((x) => x.id !== id) },
+        })),
+      setOdometer: (odometer) => set({ odometer }),
     }),
     {
       name: STORAGE_KEY,
       version: 1,
       storage: persistStorage,
-      partialize: (state) => ({ entries: state.entries }),
+      partialize: (state) => ({ entries: state.entries, odometer: state.odometer }),
       // Nothing stored (first launch) keeps what is in memory; anything stored is
       // trusted only as far as `sanitizeEntries` vouches for it.
       merge: (persisted, current) =>
         persisted === undefined || persisted === null
           ? current
-          : { ...current, entries: sanitizeEntries((persisted as { entries?: unknown }).entries) },
+          : {
+              ...current,
+              entries: sanitizeEntries((persisted as { entries?: unknown }).entries),
+              odometer: sanitizeOdometer((persisted as { odometer?: unknown }).odometer),
+            },
       // Called after every rehydrate — with nothing stored, and after an error too.
       onRehydrateStorage: () => () => {
         useLog.setState({ hydrated: true });

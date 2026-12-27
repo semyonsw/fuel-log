@@ -5,7 +5,7 @@ import { FlatList, StyleSheet, Text, View } from 'react-native';
 
 import { plural, t } from '../../i18n';
 import { sortChats, type Chat } from '../../lib/chat';
-import { dayKey, dayLabel, formatTime } from '../../lib/entries';
+import { dateLabel, formatTime } from '../../lib/entries';
 import { colors, fonts, radius, spacing, TOUCH } from '../../theme';
 import { PlusIcon, TrashIcon } from '../icons';
 import { Tap } from '../ui';
@@ -44,7 +44,7 @@ export function History({ chats, current, onOpen, onNew, onDelete }: Props) {
               {item.title}
             </Text>
             <Text style={styles.meta}>
-              {dayLabel(dayKey(item.updatedAt), Date.now())} {formatTime(item.updatedAt)} ·{' '}
+              {dateLabel(item.updatedAt, Date.now())} {formatTime(item.updatedAt)} ·{' '}
               {plural('chat.messages', item.messages.length)}
             </Text>
           </View>

@@ -5,8 +5,12 @@ import {
   emptyDraft,
   formKinds,
   leadsWithRange,
+  perLiterText,
+  refuelLiters,
   saveHint,
+  setRefuelMoney,
   validateDraft,
+  withRefuelDefaults,
   type Draft,
 } from './draft';
 import { at, reading, refuel, trip } from './entries.fixtures';
@@ -34,6 +38,7 @@ describe('emptyDraft', () => {
       range: '',
       liters: '',
       price: '',
+      perLiter: '',
       note: '',
     });
   });
@@ -60,6 +65,7 @@ describe('draftFromEntry', () => {
       note: 'traffic',
       liters: '',
       price: '',
+      perLiter: '',
     });
   });
 
@@ -68,6 +74,7 @@ describe('draftFromEntry', () => {
     expect(draftFromEntry(refuel('f', now, 30, 15000))).toMatchObject({
       liters: '30',
       price: '15000',
+      perLiter: '500',
       range: '',
       note: '',
     });
@@ -179,39 +186,227 @@ describe('validateDraft — reading', () => {
 });
 
 describe('validateDraft — refuel', () => {
-  it('needs liters and price above zero', () => {
-    expect(validateDraft(draft('refuel'), 'x')).toEqual({
+  // What the form sends: total + price per litre, no known litres.
+  const typed = (fields: Partial<Draft>) => draft('refuel', fields);
+  /** The saved refuel's money, or a failed test. */
+  const saved = (d: Draft) => {
+    const r = validateDraft(d, 'x');
+    if (!r.ok || r.entry.kind !== 'refuel') throw new Error(JSON.stringify(r));
+    return r.entry;
+  };
+  const readBack = (d: Draft) => {
+    const e = saved(d);
+    return perLiterText(e.priceAmd / e.liters);
+  };
+
+  it('needs the total and the price per litre, above zero', () => {
+    expect(validateDraft(typed({}), 'x')).toEqual({
       ok: false,
-      errors: { liters: 'Enter liters', price: 'Enter the price' },
+      errors: { price: 'Enter the price', perLiter: 'Enter the price per litre' },
     });
-    expect(validateDraft(draft('refuel', { liters: '0', price: '0 amd' }), 'x')).toEqual({
+    expect(validateDraft(typed({ price: '0 amd', perLiter: '0' }), 'x')).toEqual({
       ok: false,
-      errors: { liters: 'Enter liters', price: 'Enter the price' },
+      errors: { price: 'Enter the price', perLiter: 'Enter the price per litre' },
     });
-    expect(
-      validateDraft(draft('refuel', { liters: 'x', price: '15000', range: '?' }), 'x'),
-    ).toEqual({
+    expect(validateDraft(typed({ price: '15000', perLiter: 'x', range: '?' }), 'x')).toEqual({
       ok: false,
-      errors: { liters: 'Not a number', range: 'Not a number' },
+      errors: { perLiter: 'Not a number', range: 'Not a number' },
+    });
+    expect(validateDraft(typed({ price: '-5', perLiter: '530' }), 'x')).toEqual({
+      ok: false,
+      errors: { price: 'Not a number' },
     });
   });
 
-  it('builds a refuel with whole AMD, range optional, and no trip fields', () => {
+  it('a total that rounds to 0 AMD is no price (and never liters 0)', () => {
+    expect(validateDraft(typed({ price: '0,4', perLiter: '530' }), 'x')).toEqual({
+      ok: false,
+      errors: { price: 'Enter the price' },
+    });
+  });
+
+  it('works the litres out: total ÷ price per litre', () => {
     expect(
       validateDraft(
-        draft('refuel', { liters: '32,5 L', price: '16 250,4 amd', from: 'home', distance: '3' }),
+        typed({ price: '16 250 amd', perLiter: '500', from: 'home', distance: '3' }),
         'x',
       ),
     ).toEqual({
       ok: true,
       entry: { id: 'x', at: now, kind: 'refuel', liters: 32.5, priceAmd: 16250 },
     });
+    const withRange = validateDraft(typed({ price: '15000', perLiter: '500', range: '420' }), 'x');
+    expect(withRange.ok && withRange.entry).toMatchObject({ liters: 30, rangeKm: 420 });
+  });
 
-    const withRange = validateDraft(
-      draft('refuel', { liters: '30', price: '15000', range: '420' }),
-      'x',
-    );
-    expect(withRange.ok && withRange.entry.rangeKm).toBe(420);
+  it('reads a decimal comma in the price per litre, and rounds the total to whole AMD', () => {
+    const e = saved(typed({ price: '10 000,6', perLiter: '530,5' }));
+    expect(e.priceAmd).toBe(10001);
+    expect(e.liters).toBe(Math.round((10001 / 530.5) * 1e6) / 1e6);
+  });
+
+  it('keeps six decimals so the price per litre reads back as typed', () => {
+    expect(saved(typed({ price: '15000', perLiter: '530' })).liters).toBe(28.301887);
+    // Two-decimal litres (28.3) would read back as 530.04.
+    expect(readBack(typed({ price: '15000', perLiter: '530' }))).toBe('530');
+    for (const [price, ppl] of [
+      ['1000', '599.99'],
+      ['50000', '480'],
+      ['300', '615.5'],
+      ['99999', '1.01'],
+    ]) {
+      expect(readBack(typed({ price, perLiter: ppl }))).toBe(ppl);
+    }
+  });
+
+  it('reads back the typed price per litre across a sweep of real refuels', () => {
+    for (let price = 1000; price <= 60000; price += 997) {
+      for (let cents = 30000; cents <= 90000; cents += 1237) {
+        const ppl = perLiterText(cents / 100);
+        expect(readBack(typed({ price: String(price), perLiter: ppl }))).toBe(ppl);
+      }
+    }
+  });
+
+  it('a price per litre so large the litres vanish is an error, not liters 0', () => {
+    expect(validateDraft(typed({ price: '1', perLiter: '100000000' }), 'x')).toEqual({
+      ok: false,
+      errors: { perLiter: 'Enter the price per litre' },
+    });
+  });
+
+  it('a number too long to be finite is unreadable', () => {
+    expect(validateDraft(typed({ price: '9'.repeat(400), perLiter: '530' }), 'x')).toEqual({
+      ok: false,
+      errors: { price: 'Not a number' },
+    });
+  });
+
+  it('known litres (an AI card, an edit) win over the price per litre', () => {
+    const r = validateDraft(draft('refuel', { liters: '32,5 L', price: '16 250,4 amd' }), 'x');
+    expect(r.ok && r.entry).toEqual({
+      id: 'x',
+      at: now,
+      kind: 'refuel',
+      liters: 32.5,
+      priceAmd: 16250,
+    });
+    expect(validateDraft(draft('refuel', { liters: '0', price: '' }), 'x')).toEqual({
+      ok: false,
+      errors: { liters: 'Enter liters', price: 'Enter the price' },
+    });
+    expect(validateDraft(draft('refuel', { liters: '15' }), 'x')).toEqual({
+      ok: false,
+      errors: { price: 'Enter the price' },
+    });
+  });
+});
+
+describe('refuel editing', () => {
+  it('shows the price per litre of a stored refuel, rounded to 2 decimals', () => {
+    expect(draftFromEntry(refuel('f', now, 28.37, 15000))).toMatchObject({
+      price: '15000',
+      perLiter: '528.73',
+      liters: '28.37',
+    });
+  });
+
+  it('saving an untouched edit keeps the exact litres (no rounding drift)', () => {
+    const e = refuel('f', now, 28.37, 15000, 400);
+    const r = validateDraft(draftFromEntry(e), e.id);
+    expect(r).toEqual({ ok: true, entry: e });
+  });
+
+  it('touching only the note or time keeps the litres too', () => {
+    const e = refuel('f', now, 28.37, 15000);
+    const r = validateDraft({ ...draftFromEntry(e), note: 'Gazprom', at: now + 60_000 }, e.id);
+    expect(r.ok && r.entry).toMatchObject({ liters: 28.37, priceAmd: 15000, note: 'Gazprom' });
+  });
+
+  it('a new total makes the litres follow the price per litre on screen', () => {
+    const d = setRefuelMoney(draftFromEntry(refuel('f', now, 30, 15000)), 'price', '20000');
+    expect(d.liters).toBe('');
+    const r = validateDraft(d, 'f');
+    expect(r.ok && r.entry).toMatchObject({ priceAmd: 20000, liters: 40 });
+  });
+
+  it('a new price per litre makes the litres follow it', () => {
+    const d = setRefuelMoney(draftFromEntry(refuel('f', now, 30, 15000)), 'perLiter', '600');
+    const r = validateDraft(d, 'f');
+    expect(r.ok && r.entry).toMatchObject({ priceAmd: 15000, liters: 25 });
+  });
+
+  it('an old refuel saved with no price shows empty money fields and needs a total', () => {
+    const e = refuel('f', now, 30, 0);
+    const d = draftFromEntry(e);
+    expect(d).toMatchObject({ price: '', perLiter: '', liters: '30' });
+    expect(validateDraft(d, 'f')).toEqual({ ok: false, errors: { price: 'Enter the price' } });
+    // Adding just the total keeps its known litres.
+    const priced = setRefuelMoney(d, 'price', '15000');
+    expect(priced.liters).toBe('30');
+    const r = validateDraft(priced, 'f');
+    expect(r.ok && r.entry).toMatchObject({ liters: 30, priceAmd: 15000 });
+    // Typing a price per litre instead hands the litres to the arithmetic.
+    const viaPpl = setRefuelMoney(d, 'perLiter', '500');
+    expect(validateDraft(viaPpl, 'f')).toEqual({ ok: false, errors: { price: 'Enter the price' } });
+    const r2 = validateDraft(setRefuelMoney(viaPpl, 'price', '15000'), 'f');
+    expect(r2.ok && r2.entry).toMatchObject({ liters: 30, priceAmd: 15000 });
+  });
+});
+
+describe('refuelLiters', () => {
+  it('is the litres the save would use, once both money fields are valid', () => {
+    expect(refuelLiters(draft('refuel', { price: '15000', perLiter: '500' }))).toBe(30);
+    expect(refuelLiters(draft('refuel', { price: '15000' }))).toBeUndefined();
+    expect(refuelLiters(draft('refuel', { price: '15000', perLiter: '0' }))).toBeUndefined();
+    expect(refuelLiters(draft('refuel', { price: 'abc', perLiter: '500' }))).toBeUndefined();
+    expect(refuelLiters(draftFromEntry(refuel('f', now, 28.37, 15000)))).toBe(28.37);
+  });
+
+  it('ignores the range (an unreadable range does not hide the litres)', () => {
+    expect(refuelLiters(draft('refuel', { price: '15000', perLiter: '500', range: '?' }))).toBe(30);
+  });
+});
+
+describe('perLiterText', () => {
+  it('two decimals at most, no trailing zeros', () => {
+    expect(perLiterText(530)).toBe('530');
+    expect(perLiterText(530.0000001)).toBe('530');
+    expect(perLiterText(528.7275)).toBe('528.73');
+    expect(perLiterText(530.5)).toBe('530.5');
+    expect(perLiterText(0.004)).toBe('0');
+  });
+});
+
+describe('withRefuelDefaults', () => {
+  const blank = () => emptyDraft('refuel', now);
+
+  it('leaves the price per litre empty with no refuels', () => {
+    expect(withRefuelDefaults(blank(), [reading('r', now, 100)]).perLiter).toBe('');
+  });
+
+  it('fills it from the newest priced refuel by time, not list order', () => {
+    const log = [refuel('new', at(14, 9, 0), 20, 11000), refuel('old', at(10, 9, 0), 30, 15000)];
+    expect(withRefuelDefaults(blank(), log).perLiter).toBe('550');
+  });
+
+  it('skips a refuel saved without a price', () => {
+    const log = [refuel('priced', at(10, 9, 0), 30, 15000), refuel('free', at(14, 9, 0), 20, 0)];
+    expect(withRefuelDefaults(blank(), log).perLiter).toBe('500');
+  });
+
+  it('never touches a filled field, known litres, or another kind', () => {
+    const log = [refuel('a', at(10, 9, 0), 30, 15000)];
+    expect(withRefuelDefaults({ ...blank(), perLiter: '600' }, log).perLiter).toBe('600');
+    expect(withRefuelDefaults({ ...blank(), liters: '20' }, log).perLiter).toBe('');
+    expect(withRefuelDefaults(emptyDraft('trip', now), log).perLiter).toBe('');
+  });
+
+  it('the pre-filled price saves like a typed one', () => {
+    const log = [refuel('a', at(10, 9, 0), 30, 15000)];
+    const d = { ...withRefuelDefaults(blank(), log), price: '10000' };
+    const r = validateDraft(d, 'x');
+    expect(r.ok && r.entry).toMatchObject({ liters: 20, priceAmd: 10000 });
   });
 });
 
@@ -225,6 +420,9 @@ describe('saveHint', () => {
       }),
     ).toBe('To save, fill in: From, To · Check: Distance');
     expect(saveHint({ liters: 'Enter liters' })).toBe('To save, fill in: Liters');
+    expect(saveHint({ price: 'Enter the price', perLiter: 'Not a number' })).toBe(
+      'To save, fill in: Total paid · Check: Price per litre',
+    );
     expect(saveHint({ range: 'Not a number' })).toBe('Check: Range left');
     expect(saveHint({})).toBe('');
   });
@@ -253,7 +451,7 @@ describe('formKinds', () => {
   });
 
   it('a refuel saved from the refuel-only form keeps liters and price', () => {
-    const r = validateDraft(draft('refuel', { liters: '30', price: '15000' }), 'f');
+    const r = validateDraft(draft('refuel', { perLiter: '500', price: '15000' }), 'f');
     expect(r.ok && r.entry).toEqual({
       id: 'f',
       at: now,

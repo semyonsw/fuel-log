@@ -77,3 +77,12 @@ export function monthStart(at: number, months = 0, startMin = current): number {
   const d = logicalDate(at, startMin);
   return atStart(d.getFullYear(), d.getMonth() + months, 1, startMin);
 }
+
+/**
+ * Start of the logical day NAMED after `date`'s calendar date (the inverse of
+ * `logicalDate`), for a date a calendar picker returned: the 27th means
+ * 27th 03:30, not the day containing 27th 00:00 (which is the 26th).
+ */
+export function dayNamed(date: Date, startMin = current): number {
+  return atStart(date.getFullYear(), date.getMonth(), date.getDate(), startMin);
+}

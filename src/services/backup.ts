@@ -33,6 +33,7 @@ import {
   backupFileName,
   buildBackup,
   canPruneBackups,
+  importedOdometer,
   importedSettings,
   mergeById,
   mergeChats,
@@ -60,6 +61,7 @@ function currentBackup(now: number): Backup {
   const s = useSettings.getState();
   return buildBackup({
     entries: useLog.getState().entries,
+    odometer: useLog.getState().odometer,
     chats: useChats.getState().chats,
     settings: { consumption: s.consumption, geminiModel: s.geminiModel },
     apiKey: s.apiKey,
@@ -163,7 +165,9 @@ export function startAutoBackup(): () => void {
   const dir = useSettings.getState().backupDirUri;
   if (dir) chain = chain.then(() => writeLegacyCopy(dir));
   const unsubs = [
-    useLog.subscribe((s, p) => s.entries !== p.entries && schedule()),
+    useLog.subscribe(
+      (s, p) => (s.entries !== p.entries || s.odometer !== p.odometer) && schedule(),
+    ),
     useChats.subscribe((s, p) => s.chats !== p.chats && schedule()),
     useSettings.subscribe(
       (s, p) =>
@@ -195,7 +199,8 @@ export async function pickBackupFile(): Promise<PickedBackup> {
 
 /**
  * Applies a checked backup. Returns the counts for the confirmation. A file
- * without chats (2.0.0) leaves the phone's chats as they are, in both modes.
+ * without chats (2.0.0) leaves the phone's chats as they are, in both modes,
+ * and one without an odometer (older files) leaves the phone's odometer.
  */
 export async function applyBackup(b: ImportedBackup, mode: 'merge' | 'replace') {
   const log = useLog.getState();
@@ -212,6 +217,7 @@ export async function applyBackup(b: ImportedBackup, mode: 'merge' | 'replace') 
     added = m.added;
     updated = m.updated;
   }
+  log.setOdometer(importedOdometer(log.odometer, b.odometer, mode));
   const s = useSettings.getState();
   const next = importedSettings(s, b.settings, mode);
   s.set({ ...next, geminiModel: resolveModel(next.geminiModel) });

@@ -13,7 +13,7 @@ import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { plural, t } from '../i18n';
 import { folderLabel } from '../lib/backup';
-import { dayKey, dayLabel, formatTime } from '../lib/entries';
+import { dateLabel, formatTime } from '../lib/entries';
 import { applyBackup, backupNow, chooseBackupFolder, pickBackupFile } from '../services/backup';
 import { useSettings } from '../state/settings';
 import { colors, fonts, radius, spacing, TOUCH } from '../theme';
@@ -57,7 +57,7 @@ export function DataSection() {
     const head =
       when && !Number.isNaN(when.getTime())
         ? t('summary.data.backupFrom', {
-            when: `${dayLabel(dayKey(when.getTime()), Date.now())} ${formatTime(when.getTime())}`,
+            when: `${dateLabel(when.getTime(), Date.now())} ${formatTime(when.getTime())}`,
           })
         : t('summary.data.backup');
     const run = async (mode: 'merge' | 'replace') => {
@@ -103,7 +103,7 @@ export function DataSection() {
           <Text style={[styles.muted, !last.ok && { color: colors.danger }]}>
             {last.ok
               ? t('summary.data.lastSaved', {
-                  when: `${dayLabel(dayKey(last.at), Date.now())} ${formatTime(last.at)}`,
+                  when: `${dateLabel(last.at, Date.now())} ${formatTime(last.at)}`,
                   file: last.file,
                 })
               : last.error}

@@ -16,7 +16,8 @@ replaces a running note in Samsung Notes with something that does the arithmetic
 - **Manual trips** as a chain of places (home, work, shop, home), with
   remembered places so frequent stops are one tap.
 - **Range readings:** record the dashboard's "km remaining" on its own.
-- **Refuels** with litres, total price in AMD and, optionally, the range after.
+- **Refuels:** type the total paid in AMD and the price per litre (pre-filled
+  from the last refuel); the litres are worked out. Optionally, the range after.
 - **Today on the Log:** km driven today and what that driving cost.
 - **Summary** for today, this week, this month, all time or a custom range:
   trips, km driven, range used, litres, AMD spent on refuels, the approximate

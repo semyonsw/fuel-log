@@ -16,7 +16,7 @@ export const form = defineStrings({
   'form.kind.refuel': 'Refuel',
   'form.kindHint.trip': 'Where you drove, and the range left after.',
   'form.kindHint.reading': 'What the dashboard shows as range left right now.',
-  'form.kindHint.refuel': 'Fuel you bought: litres and the total paid.',
+  'form.kindHint.refuel': 'Fuel you bought: the total paid and the price per litre.',
 
   'form.route': 'Route',
   'form.gpsDistance': 'GPS distance {km}',
@@ -40,6 +40,10 @@ export const form = defineStrings({
 
   'form.liters': 'Liters',
   'form.totalPaid': 'Total paid',
+  'form.perLiter': 'Price per litre',
+  'form.unit.amdPerL': 'AMD/L',
+  'form.computedLiters': '= {liters}',
+  'form.lastRefuelPrice': 'last refuel',
   'form.rangeAfter': 'Range after refueling (optional)',
   'form.note': 'Note (optional)',
   'form.notePlaceholder': 'Anything worth remembering',
@@ -58,6 +62,7 @@ export const form = defineStrings({
   'form.err.range': 'Enter the range left',
   'form.err.liters': 'Enter liters',
   'form.err.price': 'Enter the price',
+  'form.err.perLiter': 'Enter the price per litre',
   'form.save.need': 'To save, fill in: {fields}',
   'form.save.check': 'Check: {fields}',
 });

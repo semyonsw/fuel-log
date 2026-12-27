@@ -58,3 +58,28 @@ export interface RefuelEntry extends EntryBase {
 }
 
 export type Entry = TripEntry | ReadingEntry | RefuelEntry;
+
+/**
+ * The car's odometer (total km on the clock), kept apart from the log: it is
+ * typed about once a week, not per trip, and its statistics are worked out
+ * between readings by lib/odometer.
+ */
+export interface OdometerReading {
+  id: string;
+  /** When the odometer was read (epoch ms). */
+  at: number;
+  /** What it said, km. */
+  km: number;
+}
+
+/** The day the car was bought and what the odometer said then (0 for a new car). */
+export interface OdometerSetup {
+  purchasedAt: number;
+  purchaseKm: number;
+}
+
+/** No `setup` means the feature is off: no stats, no reminder. */
+export interface Odometer {
+  setup?: OdometerSetup;
+  readings: OdometerReading[];
+}

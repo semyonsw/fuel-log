@@ -5,6 +5,7 @@ import {
   buildBackup,
   canPruneBackups,
   folderLabel,
+  importedOdometer,
   importedSettings,
   isBackupFile,
   mergeById,
@@ -23,6 +24,10 @@ const sample = () =>
       refuel('f', at(16, 9, 0), 30, 15000, 400),
       trip('g', at(16, 10, 0), 'a', 'b', { track: [{ lat: 40.1, lon: 44.5, t: 1 }] }),
     ],
+    odometer: {
+      setup: { purchasedAt: at(1, 0, 0), purchaseKm: 78000 },
+      readings: [{ id: 'o1', at: at(15, 9, 0), km: 78900 }],
+    },
     chats: [{ ...newChat('c1', 5), messages: [{ id: 'm', role: 'user', text: 'hi', at: 5 }] }],
     settings: { consumption: '8', geminiModel: 'gemini-3.8-flash' },
     apiKey: 'AIza-test',
@@ -80,6 +85,26 @@ describe('backup round trip', () => {
     const b = sample();
     const parsed = parseBackup(serializeBackup(b));
     expect(parsed).toEqual({ ok: true, backup: b });
+  });
+
+  it('carries the odometer', () => {
+    const parsed = parseBackup(serializeBackup(sample()));
+    expect(parsed.ok && parsed.backup.odometer).toEqual({
+      setup: { purchasedAt: at(1, 0, 0), purchaseKm: 78000 },
+      readings: [{ id: 'o1', at: at(15, 9, 0), km: 78900 }],
+    });
+  });
+
+  it('cleans a bad odometer instead of refusing the file', () => {
+    const b = {
+      ...sample(),
+      odometer: {
+        setup: { purchasedAt: 'x', purchaseKm: 5 },
+        readings: [{ id: 'ok', at: 1, km: 2 }, { id: 'bad', at: 1, km: -2 }, null, 'x'],
+      },
+    };
+    const parsed = parseBackup(JSON.stringify(b));
+    expect(parsed.ok && parsed.backup.odometer).toEqual({ readings: [{ id: 'ok', at: 1, km: 2 }] });
   });
 
   it('is human-readable (indented)', () => {
@@ -165,6 +190,11 @@ describe('parseBackup of a 2.0.0 file (no chats, no model)', () => {
     expect(r.backup.settings).toEqual({ consumption: '8' });
   });
 
+  it('leaves the odometer undefined, so an import leaves the phone one alone', () => {
+    expect(r.backup.odometer).toBeUndefined();
+    expect('odometer' in r.backup).toBe(false);
+  });
+
   it('an explicit empty chat list is still a list', () => {
     const empty = parseBackup(JSON.stringify({ ...v20File, chats: [] }));
     expect(empty.ok && empty.backup.chats).toEqual([]);
@@ -196,6 +226,37 @@ describe('importedSettings', () => {
     expect(importedSettings({ consumption: '', geminiModel: 'a' }, file, 'merge')).toEqual({
       consumption: '8',
       geminiModel: 'a',
+    });
+  });
+});
+
+describe('importedOdometer', () => {
+  const o1 = { id: 'o1', at: 10, km: 100 };
+  const o2 = { id: 'o2', at: 20, km: 200 };
+  const phone = { setup: { purchasedAt: 1, purchaseKm: 0 }, readings: [o1] };
+  const file = { setup: { purchasedAt: 2, purchaseKm: 50 }, readings: [{ ...o1, km: 110 }, o2] };
+
+  it('a file without an odometer leaves the phone one, in both modes', () => {
+    expect(importedOdometer(phone, undefined, 'merge')).toBe(phone);
+    expect(importedOdometer(phone, undefined, 'replace')).toBe(phone);
+  });
+
+  it('replace: the file wins outright', () => {
+    expect(importedOdometer(phone, file, 'replace')).toEqual(file);
+    expect(importedOdometer(phone, { readings: [] }, 'replace')).toEqual({ readings: [] });
+  });
+
+  it('merge: keeps the phone purchase, adds the file readings by id', () => {
+    expect(importedOdometer(phone, file, 'merge')).toEqual({
+      setup: phone.setup,
+      readings: [{ ...o1, km: 110 }, o2],
+    });
+  });
+
+  it('merge: takes the file purchase when the phone has none', () => {
+    expect(importedOdometer({ readings: [] }, file, 'merge')).toEqual(file);
+    expect(importedOdometer({ readings: [] }, { readings: [o2] }, 'merge')).toEqual({
+      readings: [o2],
     });
   });
 });

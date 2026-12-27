@@ -120,6 +120,29 @@ describe('money and trend facts', () => {
   });
 });
 
+describe('facts follow the day start', () => {
+  // Fri 16 Oct 2026 02:00: the day is still Thursday the 15th.
+  const log: Entry[] = [
+    reading('r', at(15, 20, 0), 100),
+    trip('home', at(16, 1, 0), 'a', 'b', { distanceKm: 10, rangeKm: 88 }),
+  ];
+
+  it("at 02:00 today's facts are the evening's", () => {
+    const f = buildFacts(log, at(16, 2, 0));
+    expect(f.today).toMatchObject({ from: '2026-10-15', trips: 1, kmDriven: 10 });
+  });
+
+  it('the next morning the 01:00 trip is yesterday', () => {
+    const f = buildFacts(log, at(16, 9, 0));
+    expect(f.today).toMatchObject({ from: '2026-10-16', trips: 0 });
+  });
+
+  it("all time starts on the first entry's day, not its calendar date", () => {
+    const f = buildFacts([trip('t', at(16, 1, 0), 'a', 'b', { distanceKm: 3 })], at(16, 9, 0));
+    expect(f.allTime.from).toBe('2026-10-15');
+  });
+});
+
 describe('findIssues', () => {
   it('the same refuel twice within a short time', () => {
     const log = [refuel('a', at(15, 10, 0), 20, 10000), refuel('b', at(15, 11, 0), 20, 10000)];

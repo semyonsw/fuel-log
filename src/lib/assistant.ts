@@ -48,6 +48,7 @@ import {
   validateDraft,
   type Draft,
 } from './draft';
+import { formatDayStart, getDayStart } from './dayStart';
 import { dayKey, formatTime } from './entries';
 import { buildFacts, type Facts } from './insights';
 import { normalizePlace } from './places';
@@ -221,11 +222,26 @@ export function chatContext(
   };
 }
 
+/**
+ * FACTS' today, weeks and months start at the day-start time, so the model is
+ * told; otherwise "how much today?" at 01:00 would look wrong to it. Dates on
+ * entries ("date", "when") stay calendar dates: only the totals' days move.
+ */
+function dayStartLine(): string[] {
+  const start = getDayStart();
+  if (start === 0) return [];
+  const hhmm = formatDayStart(start);
+  return [
+    `The app's days start at ${hhmm}, not midnight: FACTS' today, thisWeek, thisMonth, lastMonth and byMonth run from ${hhmm}, so a trip at 01:00 counts for the day before. Entry dates and the "date" field are still calendar dates.`,
+  ];
+}
+
 /** The system instruction for one request. */
 export function systemText(ctx: ChatContext): string {
   return [
     SYSTEM_PROMPT,
     `NOW (the user's local time): ${nowLine(ctx.now)}. Weeks start on Monday.`,
+    ...dayStartLine(),
     `FACTS (computed by the app, exact; money AMD, distances km):\n${ctx.factsJson}`,
     `The user's log (JSON, oldest first; "ref" identifies an entry):\n${ctx.logJson}`,
   ].join('\n\n');

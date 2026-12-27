@@ -11,6 +11,12 @@ export const app = defineStrings({
   'app.tab.settings': 'Settings',
   'app.fromGps': 'from GPS',
 
+  'app.settings.version': 'Fuel Log {version}',
+  'app.settings.dayStart': 'Day starts at',
+  'app.settings.dayStartHint':
+    'Trips before this time count for the day before, so a late drive home stays with its evening.',
+  'app.settings.dayStartA11y': 'Day starts at {time}. Change',
+  'app.settings.dayStartOption': 'Day starts at {time}',
   'app.settings.consumption': 'Car consumption',
   'app.settings.fromLog': '{n} from log',
   'app.settings.consumptionA11y': 'Consumption, litres per 100 km',

@@ -25,6 +25,7 @@ import {
   systemText,
   type Proposal,
 } from './assistant';
+import { DEFAULT_DAY_START_MIN, setDayStart } from './dayStart';
 import { kmPerLiterFromRefuels, latestPricePerLiter } from './fuel';
 import { at, reading, realNotes, refuel, trip } from './entries.fixtures';
 import type { Entry } from '../types';
@@ -75,6 +76,14 @@ describe('the prompt', () => {
     const text = systemText({ now: at(29, 14, 5), logJson: '[LOG]', factsJson: '{FACTS}' });
     expect(text).toContain('2026-10-29 (Thursday) 14:05');
     expect(text.indexOf('{FACTS}')).toBeLessThan(text.indexOf('[LOG]'));
+  });
+
+  it('tells the model when the day starts, and says nothing at midnight', () => {
+    const ctx = { now: at(29, 14, 5), logJson: '[LOG]', factsJson: '{FACTS}' };
+    expect(systemText(ctx)).toContain("The app's days start at 03:30");
+    setDayStart(0);
+    expect(systemText(ctx)).not.toContain("The app's days start");
+    setDayStart(DEFAULT_DAY_START_MIN);
   });
 });
 

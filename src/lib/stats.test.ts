@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Entry } from '../types';
+import { DEFAULT_DAY_START_MIN, setDayStart } from './dayStart';
 import { at, realNotes, reading, refuel, trip } from './entries.fixtures';
 import {
   linePoints,
@@ -12,6 +13,8 @@ import {
   topRoutes,
   type MonthTotal,
 } from './stats';
+
+afterEach(() => setDayStart(DEFAULT_DAY_START_MIN));
 
 /**
  * Months in local time, the trends' missing km/L, and routes merging like
@@ -30,15 +33,24 @@ const zero = (start: number): MonthTotal => ({
 });
 
 describe('monthBounds', () => {
-  it('is the local 1st 00:00 to the next 1st 00:00', () => {
-    expect(monthBounds(at(16, 19, 0))).toEqual([at(1, 0, 0), at(1, 0, 0, 10)]);
+  it('is the 1st at the day start (03:30) to the next 1st at 03:30', () => {
+    expect(monthBounds(at(16, 19, 0))).toEqual([at(1, 3, 30), at(1, 3, 30, 10)]);
   });
 
   it('moves by whole months across a year end', () => {
     expect(monthBounds(at(5, 9, 0, 0, 2027), -1)).toEqual([
-      at(1, 0, 0, 11, 2026),
-      at(1, 0, 0, 0, 2027),
+      at(1, 3, 30, 11, 2026),
+      at(1, 3, 30, 0, 2027),
     ]);
+  });
+
+  it('the small hours of the 1st are still last month', () => {
+    expect(monthBounds(at(1, 2, 0, 10))).toEqual([at(1, 3, 30), at(1, 3, 30, 10)]);
+  });
+
+  it('with the day starting at 00:00, months are calendar months', () => {
+    setDayStart(0);
+    expect(monthBounds(at(16, 19, 0))).toEqual([at(1, 0, 0), at(1, 0, 0, 10)]);
   });
 });
 
@@ -56,9 +68,9 @@ describe('monthlyTotals', () => {
 
     // Assert
     expect(months).toEqual([
-      zero(at(1, 0, 0, 7)),
-      { start: at(1, 0, 0, 8), amd: 15000, km: 0, liters: 30, refuels: 1, trips: 0 },
-      { start: at(1, 0, 0, 9), amd: 10400, km: 69, liters: 20, refuels: 1, trips: 4 },
+      zero(at(1, 3, 30, 7)),
+      { start: at(1, 3, 30, 8), amd: 15000, km: 0, liters: 30, refuels: 1, trips: 0 },
+      { start: at(1, 3, 30, 9), amd: 10400, km: 69, liters: 20, refuels: 1, trips: 4 },
     ]);
   });
 
@@ -72,9 +84,16 @@ describe('monthlyTotals', () => {
 
   it('crosses a year end', () => {
     expect(monthlyTotals([], at(5, 9, 0, 0, 2027), 2).map((m) => m.start)).toEqual([
-      at(1, 0, 0, 11, 2026),
-      at(1, 0, 0, 0, 2027),
+      at(1, 3, 30, 11, 2026),
+      at(1, 3, 30, 0, 2027),
     ]);
+  });
+
+  it('counts a refuel at 01:00 on the 1st in the month before', () => {
+    const entries = [refuel('late', at(1, 1, 0, 10), 20, 10000)];
+    const [oct, nov] = monthlyTotals(entries, at(15, 12, 0, 10), 2);
+    expect(oct.refuels).toBe(1);
+    expect(nov.refuels).toBe(0);
   });
 
   it('is empty for zero months', () => {

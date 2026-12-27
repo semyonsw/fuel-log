@@ -1,5 +1,5 @@
 /**
- * The Summary's statistics: money and km per calendar month, the per-refuel
+ * The Summary's statistics: money and km per month, the per-refuel
  * efficiency trends, and the most driven routes. Pure functions of the log,
  * like everything in lib, so the charts, the tiles and the AI's answers
  * cannot disagree.
@@ -13,27 +13,29 @@
  * per-trip estimates the Log shows (`tripEstimates`). A second way of
  * counting would sooner or later disagree with the first.
  *
- * ── MONTHS ARE LOCAL CALENDAR MONTHS ─────────────────────────────────────
+ * ── MONTHS ARE THE APP'S MONTHS ──────────────────────────────────────────
  *
- * The 1st 00:00 to the next 1st 00:00 in local time, built through `Date`
- * (as in entries.ts), so a refuel at 23:50 on the 31st counts in the month
- * the user lived it, and a DST change never moves a boundary.
+ * The 1st at the day-start time (default 03:30, see dayStart.ts) to the next
+ * 1st at that time, built through `Date` (as in entries.ts), so a refuel at
+ * 23:50 on the 31st, or the drive home at 01:00 on the 1st, counts in the
+ * month the user lived it, and a DST change never moves a boundary.
  */
 
 import type { Entry, RefuelEntry } from '../types';
+import { monthStart } from './dayStart';
 import { rangeUsedById, summarize, tripKm } from './entries';
 import { kmPerLiterFromRefuels, kmPerLiterPoints, tripEstimates } from './fuel';
 import { normalizePlace } from './places';
 
-/** Local [1st 00:00, next 1st 00:00) of the month containing `now`, moved `offset` months. */
+/** [1st, next 1st) at day start of the app's month containing `now`, moved `offset` months. */
 export function monthBounds(now: number, offset = 0): [number, number] {
-  const d = new Date(now);
-  const start = new Date(d.getFullYear(), d.getMonth() + offset, 1);
-  const end = new Date(d.getFullYear(), d.getMonth() + offset + 1, 1);
-  return [start.getTime(), end.getTime()];
+  return [monthStart(now, offset), monthStart(now, offset + 1)];
 }
 
-/** One calendar month. `start` is its local 1st 00:00; `amd` is money paid at refuels. */
+/**
+ * One month. `start` is its 1st at the day-start time (so `getMonth()` of it
+ * names the month); `amd` is money paid at refuels.
+ */
 export type MonthTotal = {
   start: number;
   amd: number;
@@ -44,7 +46,7 @@ export type MonthTotal = {
 };
 
 /**
- * Totals for the last `months` calendar months, oldest first, the month
+ * Totals for the last `months` months, oldest first, the month
  * containing `now` last. A month with nothing logged is still there at 0, so
  * the bars keep their place in time rather than closing the gap.
  */

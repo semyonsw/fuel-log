@@ -1,0 +1,535 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Odometer, OdometerReading } from '../types';
+import { DEFAULT_DAY_START_MIN, getDayStart } from './dayStart';
+import { reading, refuel, trip } from './entries.fixtures';
+import {
+  comparisonTotals,
+  DAY_MS,
+  dayMonth,
+  distanceBetween,
+  formatOdometer,
+  issueMessage,
+  MAX_ODOMETER_KM,
+  odometerPoints,
+  parseOdometerKm,
+  periodKm,
+  projection,
+  purchaseDay,
+  readingsNewestFirst,
+  shortDate,
+  shouldRemindOdometer,
+  sincePurchase,
+  validateReading,
+  validateSetup,
+  weeklyComparison,
+} from './odometer';
+
+/**
+ * Dates in November/December 2026, local time. Mondays: 2, 9, 16, 23, 30 Nov,
+ * 7 Dec. Weeks and months start at the default day start, 03:30.
+ */
+const d = (day: number, h = 12, m = 0, month = 10, year = 2026) =>
+  new Date(year, month, day, h, m).getTime();
+/** A week boundary: Monday 03:30. */
+const mon = (day: number, month = 10) => d(day, 3, 30, month);
+
+const r = (id: string, at: number, km: number): OdometerReading => ({ id, at, km });
+
+const odo = (
+  purchasedAt: number,
+  purchaseKm: number,
+  ...readings: OdometerReading[]
+): Odometer => ({
+  setup: { purchasedAt, purchaseKm },
+  readings,
+});
+
+it('runs on the default 03:30 day start', () => {
+  expect(getDayStart()).toBe(DEFAULT_DAY_START_MIN);
+});
+
+describe('parseOdometerKm', () => {
+  it('reads the ways a big number is typed', () => {
+    expect(parseOdometerKm('78000')).toBe(78000);
+    expect(parseOdometerKm('78 000')).toBe(78000);
+    expect(parseOdometerKm('78\u00a0000')).toBe(78000);
+    expect(parseOdometerKm('78,000')).toBe(78000);
+    expect(parseOdometerKm('78.000')).toBe(78000);
+    expect(parseOdometerKm('1,234,567')).toBe(1234567);
+    expect(parseOdometerKm('1 234 567 km')).toBe(1234567);
+    expect(parseOdometerKm('78,000km')).toBe(78000);
+    expect(parseOdometerKm(' 0 ')).toBe(0);
+  });
+
+  it('still reads a comma with fewer than three digits after it as a decimal', () => {
+    expect(parseOdometerKm('12,5')).toBe(12.5);
+    expect(parseOdometerKm('12.5')).toBe(12.5);
+  });
+
+  it('refuses what is not a number', () => {
+    expect(parseOdometerKm('')).toBeUndefined();
+    expect(parseOdometerKm('abc')).toBeUndefined();
+    expect(parseOdometerKm('-5')).toBeUndefined();
+    expect(parseOdometerKm('1,2,3')).toBeUndefined();
+    expect(parseOdometerKm('78,000.5')).toBeUndefined();
+  });
+});
+
+describe('formatOdometer', () => {
+  it('groups whole km', () => {
+    expect(formatOdometer(78000)).toBe('78 000 km');
+    expect(formatOdometer(1234567.6)).toBe('1 234 568 km');
+    expect(formatOdometer(999)).toBe('999 km');
+    expect(formatOdometer(0)).toBe('0 km');
+    expect(formatOdometer(-1500)).toBe('-1 500 km');
+  });
+});
+
+describe('shortDate / dayMonth', () => {
+  it('labels a week by its Monday', () => {
+    expect(shortDate(mon(7, 11))).toBe('7.12');
+    expect(dayMonth(mon(7, 11))).toBe('7 Dec');
+  });
+});
+
+describe('purchaseDay', () => {
+  it('is local midnight of the calendar date', () => {
+    expect(purchaseDay(d(5, 15, 42))).toBe(d(5, 0, 0));
+    expect(purchaseDay(d(5, 1, 0))).toBe(d(5, 0, 0));
+  });
+});
+
+describe('validateReading', () => {
+  const o = odo(d(1, 0, 0), 50000, r('a', d(8), 50300), r('b', d(15), 50600));
+  const now = d(20);
+
+  it('accepts a reading that fits between or after the others', () => {
+    expect(validateReading(o, { at: d(10), km: 50400 }, now)).toBeUndefined();
+    expect(validateReading(o, { at: d(19), km: 50700 }, now)).toBeUndefined();
+    expect(validateReading(o, { at: d(15), km: 50600 }, now)).toBeUndefined();
+  });
+
+  it('refuses an odometer going down, naming the reading it clashes with', () => {
+    expect(validateReading(o, { at: d(19), km: 50500 }, now)).toEqual({
+      code: 'down',
+      against: { at: d(15), km: 50600 },
+    });
+    // Higher than a LATER reading is the same mistake seen from the other side.
+    expect(validateReading(o, { at: d(10), km: 50700 }, now)).toEqual({
+      code: 'down',
+      against: { at: d(15), km: 50600 },
+    });
+    // Below the purchase.
+    expect(validateReading(o, { at: d(3), km: 49000 }, now)).toEqual({
+      code: 'down',
+      against: { at: d(1, 0, 0), km: 50000 },
+    });
+  });
+
+  it('names the nearest earlier reading when several are higher', () => {
+    expect(validateReading(o, { at: d(19), km: 50100 }, now)).toMatchObject({
+      against: { at: d(15) },
+    });
+  });
+
+  it('does not compare an edited reading with its own old value', () => {
+    expect(validateReading(o, { id: 'b', at: d(15), km: 50550 }, now)).toBeUndefined();
+    expect(validateReading(o, { id: 'b', at: d(15), km: 50200 }, now)).toMatchObject({
+      code: 'down',
+      against: { km: 50300 },
+    });
+  });
+
+  it('refuses bad numbers, huge numbers, the future and before the purchase', () => {
+    expect(validateReading(o, { at: d(19), km: NaN }, now)).toEqual({ code: 'number' });
+    expect(validateReading(o, { at: d(19), km: -1 }, now)).toEqual({ code: 'number' });
+    expect(validateReading(o, { at: d(19), km: MAX_ODOMETER_KM + 1 }, now)).toEqual({
+      code: 'tooBig',
+    });
+    expect(validateReading(o, { at: d(19), km: MAX_ODOMETER_KM }, now)).toBeUndefined();
+    expect(validateReading(o, { at: now + 2 * 60_000, km: 51000 }, now)).toEqual({
+      code: 'future',
+    });
+    expect(validateReading(o, { at: now + 30_000, km: 51000 }, now)).toBeUndefined();
+    expect(validateReading(o, { at: d(1, 0, 0) - 1, km: 50000 }, now)).toEqual({
+      code: 'beforePurchase',
+    });
+  });
+
+  it('allows equal km at another time (the car stood still)', () => {
+    expect(validateReading(o, { at: d(16), km: 50600 }, now)).toBeUndefined();
+  });
+});
+
+describe('validateSetup', () => {
+  const readings = [r('a', d(8), 50300)];
+  const now = d(20);
+
+  it('accepts a past date below the readings', () => {
+    expect(validateSetup({ purchasedAt: d(1, 0, 0), purchaseKm: 50000 }, readings, now)).toBe(
+      undefined,
+    );
+    expect(validateSetup({ purchasedAt: d(1, 0, 0), purchaseKm: 0 }, [], now)).toBeUndefined();
+  });
+
+  it('accepts today', () => {
+    expect(validateSetup({ purchasedAt: purchaseDay(now), purchaseKm: 0 }, [], now)).toBe(
+      undefined,
+    );
+  });
+
+  it('refuses a purchase in the future', () => {
+    expect(validateSetup({ purchasedAt: d(21, 0, 0), purchaseKm: 0 }, [], now)).toEqual({
+      code: 'purchaseFuture',
+    });
+  });
+
+  it('refuses a date after logged readings, or km above them', () => {
+    expect(validateSetup({ purchasedAt: d(9, 0, 0), purchaseKm: 0 }, readings, now)).toEqual({
+      code: 'purchaseAfterReadings',
+    });
+    expect(validateSetup({ purchasedAt: d(1, 0, 0), purchaseKm: 60000 }, readings, now)).toEqual({
+      code: 'purchaseAbove',
+    });
+  });
+
+  it('refuses bad km', () => {
+    expect(validateSetup({ purchasedAt: d(1), purchaseKm: -3 }, [], now)).toEqual({
+      code: 'number',
+    });
+    expect(validateSetup({ purchasedAt: d(1), purchaseKm: 1e12 }, [], now)).toEqual({
+      code: 'tooBig',
+    });
+  });
+});
+
+describe('issueMessage', () => {
+  it('says what clashes', () => {
+    expect(issueMessage({ code: 'down', against: { at: d(15, 12), km: 50600 } }, d(20))).toBe(
+      "Odometer can't go down: it said 50 600 km on Sun, 15 Nov.",
+    );
+    expect(issueMessage({ code: 'future' }, d(20))).toBe('That time is in the future.');
+    for (const code of [
+      'number',
+      'tooBig',
+      'future',
+      'beforePurchase',
+      'purchaseFuture',
+      'purchaseAfterReadings',
+      'purchaseAbove',
+    ] as const) {
+      const msg = issueMessage({ code }, d(20));
+      expect(msg, code).not.toContain('odometer.');
+      expect(msg.length, code).toBeGreaterThan(5);
+    }
+  });
+});
+
+describe('odometerPoints', () => {
+  it('is empty when not set up', () => {
+    expect(odometerPoints({ readings: [r('a', d(8), 100)] })).toEqual([]);
+  });
+
+  it('puts the purchase first and sorts unsorted readings', () => {
+    const o = odo(d(1), 10, r('c', d(20), 300), r('a', d(5), 100), r('b', d(10), 200));
+    expect(odometerPoints(o).map((p) => p.km)).toEqual([10, 100, 200, 300]);
+  });
+
+  it('leaves out readings from before the purchase', () => {
+    expect(odometerPoints(odo(d(10), 500, r('a', d(5), 100))).map((p) => p.km)).toEqual([500]);
+  });
+
+  it('readingsNewestFirst', () => {
+    expect(
+      readingsNewestFirst([r('a', d(5), 1), r('c', d(20), 3), r('b', d(10), 2)]).map((x) => x.id),
+    ).toEqual(['c', 'b', 'a']);
+  });
+});
+
+describe('distanceBetween', () => {
+  const points = [
+    { at: mon(2), km: 1000 },
+    { at: mon(23), km: 1300 },
+  ];
+
+  it('splits a pair spanning three weeks by time', () => {
+    expect(distanceBetween(points, mon(2), mon(9)).km).toBeCloseTo(100);
+    expect(distanceBetween(points, mon(9), mon(16)).km).toBeCloseTo(100);
+    expect(distanceBetween(points, mon(16), mon(23)).km).toBeCloseTo(100);
+    expect(distanceBetween(points, 0, Number.MAX_SAFE_INTEGER).km).toBeCloseTo(300);
+  });
+
+  it('never extrapolates beyond the first and last point', () => {
+    expect(distanceBetween(points, mon(23), mon(30))).toEqual({ km: 0, coveredMs: 0 });
+    expect(distanceBetween(points, mon(2) - 7 * DAY_MS, mon(2))).toEqual({ km: 0, coveredMs: 0 });
+    // Half covered: only the covered half is counted.
+    const half = distanceBetween(points, mon(23) - 3.5 * DAY_MS, mon(23) + 3.5 * DAY_MS);
+    expect(half.km).toBeCloseTo(50);
+    expect(half.coveredMs).toBe(3.5 * DAY_MS);
+  });
+
+  it('counts a pair that goes down as 0, not negative', () => {
+    expect(
+      distanceBetween(
+        [
+          { at: d(1), km: 500 },
+          { at: d(5), km: 400 },
+          { at: d(9), km: 600 },
+        ],
+        0,
+        d(30),
+      ).km,
+    ).toBe(200);
+  });
+
+  it('puts two readings at the same moment at that moment', () => {
+    const same = [
+      { at: d(1), km: 100 },
+      { at: d(5), km: 200 },
+      { at: d(5), km: 250 },
+    ];
+    expect(distanceBetween(same, d(5), d(6)).km).toBe(50);
+    expect(distanceBetween(same, d(4), d(5)).km).toBeCloseTo(25);
+  });
+
+  it('nothing with fewer than two points', () => {
+    expect(distanceBetween([], 0, 1e15)).toEqual({ km: 0, coveredMs: 0 });
+    expect(distanceBetween([{ at: d(1), km: 5 }], 0, 1e15)).toEqual({ km: 0, coveredMs: 0 });
+  });
+});
+
+describe('periodKm', () => {
+  it('weeks: covered ones get their share, others none', () => {
+    const o = odo(mon(2), 1000, r('a', mon(23), 1300));
+    const weeks = periodKm(o, 'week', d(25), 5);
+    expect(weeks.map((w) => w.start)).toEqual([mon(26, 9), mon(2), mon(9), mon(16), mon(23)]);
+    expect(weeks.map((w) => (w.km === undefined ? undefined : Math.round(w.km)))).toEqual([
+      undefined,
+      100,
+      100,
+      100,
+      undefined,
+    ]);
+    expect(weeks.map((w) => w.full)).toEqual([false, true, true, true, false]);
+    expect(weeks[4].end).toBe(mon(30));
+  });
+
+  it('a week only partly covered is marked so', () => {
+    const o = odo(mon(2), 1000, r('a', d(5, 15, 30), 1100));
+    const [w] = periodKm(o, 'week', d(5, 16), 1);
+    expect(w.km).toBeCloseTo(100);
+    expect(w.full).toBe(false);
+  });
+
+  it('weeks start at 03:30 Monday: Monday 02:00 is still last week', () => {
+    const o = odo(mon(2), 0, r('a', d(9, 2, 0), 70), r('b', d(9, 5, 0), 100));
+    const weeks = periodKm(o, 'week', d(10), 2);
+    expect(weeks[0].km).toBeCloseTo(70 + (30 * 1.5) / 3);
+    expect(weeks[1].km).toBeCloseTo((30 * 1.5) / 3);
+  });
+
+  it('months split a pair across the boundary by time', () => {
+    // 20 Nov 03:30 → 11 Dec 03:30 is 21 days: 11 in November (to 1 Dec 03:30), 10 in December.
+    const o = odo(d(20, 3, 30), 0, r('a', d(11, 3, 30, 11), 2100));
+    const months = periodKm(o, 'month', d(20, 12, 0, 11), 3);
+    expect(months.map((m) => m.start)).toEqual([d(1, 3, 30, 9), d(1, 3, 30), d(1, 3, 30, 11)]);
+    expect(months[0].km).toBeUndefined();
+    expect(months[1].km).toBeCloseTo(1100);
+    expect(months[2].km).toBeCloseTo(1000);
+  });
+
+  it('always returns at least the current period', () => {
+    expect(periodKm({ readings: [] }, 'week', d(10), 0)).toHaveLength(1);
+  });
+});
+
+describe('sincePurchase', () => {
+  it('is undefined when not set up', () => {
+    expect(sincePurchase({ readings: [] }, d(10))).toBeUndefined();
+  });
+
+  it('totals and averages up to the latest reading, not up to now', () => {
+    const o = odo(d(1, 0, 0), 78000, r('a', d(11, 0, 0), 78500), r('b', d(21, 0, 0), 79000));
+    const s = sincePurchase(o, d(30, 12))!;
+    expect(s.totalKm).toBe(1000);
+    expect(s.latestKm).toBe(79000);
+    expect(s.latestAt).toBe(d(21, 0, 0));
+    expect(s.daysOwned).toBe(29);
+    expect(s.perDay).toBeCloseTo(50);
+    expect(s.perWeek).toBeCloseTo(350);
+    expect(s.perMonth).toBeCloseTo((50 * 365.25) / 12);
+  });
+
+  it('has no pace without a reading, and owns the car at least one day', () => {
+    const s = sincePurchase(odo(purchaseDay(d(10, 9)), 0), d(10, 9))!;
+    expect(s.totalKm).toBe(0);
+    expect(s.daysOwned).toBe(1);
+    expect(s.perDay).toBeUndefined();
+  });
+
+  it('a reading on the purchase day divides by one day, not by zero', () => {
+    const s = sincePurchase(odo(d(10, 0, 0), 0, r('a', d(10, 6, 0), 40)), d(10, 7))!;
+    expect(s.perDay).toBe(40);
+    expect(Number.isFinite(s.perWeek)).toBe(true);
+  });
+
+  it('copes with huge numbers', () => {
+    const s = sincePurchase(odo(d(1, 0, 0), 9_000_000, r('a', d(11, 0, 0), 9_999_999)), d(12))!;
+    expect(s.totalKm).toBe(999_999);
+    expect(s.perDay).toBeCloseTo(99_999.9);
+  });
+
+  it('never shows a negative total from a merged reading that went down', () => {
+    const s = sincePurchase(odo(d(1, 0, 0), 5000, r('a', d(11, 0, 0), 4000)), d(12))!;
+    expect(s.totalKm).toBe(0);
+  });
+});
+
+describe('projection', () => {
+  it('needs at least a week of readings', () => {
+    expect(projection(odo(d(1, 0, 0), 0), d(20))).toBeUndefined();
+    expect(projection(odo(d(1, 0, 0), 0, r('a', d(7, 23, 0), 300)), d(20))).toBeUndefined();
+    expect(projection({ readings: [] }, d(20))).toBeUndefined();
+  });
+
+  it('projects a year and the next round 10 000 at the current pace', () => {
+    // 50 km a day for 20 days, 78 000 → 79 000.
+    const o = odo(d(1, 0, 0), 78000, r('a', d(21, 0, 0), 79000));
+    const p = projection(o, d(21, 0, 0))!;
+    expect(p.perDay).toBeCloseTo(50);
+    expect(p.perYear).toBeCloseTo(50 * 365.25);
+    expect(p.basisDays).toBeCloseTo(20);
+    expect(p.nextMilestoneKm).toBe(80000);
+    expect(p.milestoneAt).toBe(d(21, 0, 0) + 20 * DAY_MS);
+    expect(p.estimatedNowKm).toBe(79000);
+    // 21 Nov → 1 Jan is 41 days.
+    expect(p.endOfYearKm).toBeCloseTo(79000 + 41 * 50, 0);
+  });
+
+  it('carries the pace forward to now for "odometer today"', () => {
+    const o = odo(d(1, 0, 0), 0, r('a', d(11, 0, 0), 1000));
+    expect(projection(o, d(13, 0, 0))!.estimatedNowKm).toBeCloseTo(1200);
+  });
+
+  it('measures the pace over the last 90 days only', () => {
+    // A slow first year (10 km/day), then 90 days at 100 km/day.
+    const start = new Date(2025, 0, 1).getTime();
+    const mid = start + 365 * DAY_MS;
+    const end = mid + 90 * DAY_MS;
+    const o = odo(start, 0, r('a', mid, 3650), r('b', end, 3650 + 9000));
+    const p = projection(o, end)!;
+    expect(p.perDay).toBeCloseTo(100);
+    expect(p.basisDays).toBeCloseTo(90);
+  });
+
+  it('exactly on a round number aims at the next one', () => {
+    const o = odo(d(1, 0, 0), 0, r('a', d(11, 0, 0), 10000));
+    expect(projection(o, d(11))!.nextMilestoneKm).toBe(20000);
+  });
+
+  it('a car that has not moved gets no milestone date', () => {
+    const o = odo(d(1, 0, 0), 5000, r('a', d(11, 0, 0), 5000));
+    const p = projection(o, d(12))!;
+    expect(p.perDay).toBe(0);
+    expect(p.milestoneAt).toBeUndefined();
+    expect(p.endOfYearKm).toBe(5000);
+  });
+});
+
+describe('shouldRemindOdometer', () => {
+  const o = odo(d(1, 0, 0), 0, r('a', d(10, 12), 100));
+
+  it('never when not set up', () => {
+    expect(shouldRemindOdometer({ readings: [r('a', d(1), 1)] }, undefined, d(30))).toBe(false);
+  });
+
+  it('after seven days since the latest reading', () => {
+    expect(shouldRemindOdometer(o, undefined, d(17, 11, 59))).toBe(false);
+    expect(shouldRemindOdometer(o, undefined, d(17, 12))).toBe(true);
+    expect(shouldRemindOdometer(o, undefined, d(25))).toBe(true);
+  });
+
+  it('counts from the purchase while there are no readings', () => {
+    expect(shouldRemindOdometer(odo(d(1, 0, 0), 0), undefined, d(7, 23))).toBe(false);
+    expect(shouldRemindOdometer(odo(d(1, 0, 0), 0), undefined, d(8, 0))).toBe(true);
+  });
+
+  it('uses the newest reading whatever the order', () => {
+    const unsorted = odo(d(1, 0, 0), 0, r('b', d(20), 300), r('a', d(10), 100));
+    expect(shouldRemindOdometer(unsorted, undefined, d(25))).toBe(false);
+  });
+
+  it('stays hidden while snoozed, and comes back after', () => {
+    const until = d(26, 3, 30);
+    expect(shouldRemindOdometer(o, until, d(26, 3, 29))).toBe(false);
+    expect(shouldRemindOdometer(o, until, until)).toBe(true);
+  });
+
+  it('a purchase date in the future (bad import) does not remind', () => {
+    expect(shouldRemindOdometer(odo(d(30), 0), undefined, d(10))).toBe(false);
+  });
+});
+
+describe('weeklyComparison', () => {
+  // Odometer: 1000 on Mon 2 Nov 03:30, 1140 on Mon 9 Nov 03:30 → 140 km that week.
+  const o = odo(mon(2), 1000, r('a', mon(9), 1140));
+  const entries = [
+    reading('r0', d(1, 20), 300), // the Sunday before: the baseline
+    trip('t1', d(3, 9), 'a', 'b', { rangeKm: 250 }), // 50 used
+    trip('t2', d(5, 9), 'b', 'c', { rangeKm: 150 }), // 100 used
+    refuel('f', d(6, 9), 30, 15000, 500),
+    reading('r1', d(8, 20), 480), // 20 used
+    trip('t3', d(10, 9), 'c', 'd', { rangeKm: 400 }), // next week: outside
+  ];
+
+  it('compares odometer km with range used over the same week', () => {
+    const rows = weeklyComparison(o, entries, d(10), 4);
+    expect(rows).toHaveLength(1);
+    const [w] = rows;
+    expect(w.start).toBe(mon(2));
+    expect(w.odoKm).toBeCloseTo(140);
+    expect(w.rangeUsedKm).toBe(170);
+    expect(w.ratio).toBeCloseTo(170 / 140);
+    expect(w.diff).toBeCloseTo(30);
+    expect(w.full).toBe(true);
+  });
+
+  it('counts range used only over the part of the week the readings cover', () => {
+    // Readings stop on Wednesday 4 Nov 12:00, so Friday-on trips are not compared.
+    const partial = odo(mon(2), 1000, r('a', d(4, 12), 1100));
+    const [w] = weeklyComparison(partial, entries, d(10), 2);
+    expect(w.full).toBe(false);
+    expect(w.odoKm).toBeCloseTo(100);
+    expect(w.rangeUsedKm).toBe(50);
+  });
+
+  it('includes an entry at the very moment of the last reading', () => {
+    const atEnd = odo(mon(2), 1000, r('a', d(5, 9), 1100));
+    const [w] = weeklyComparison(atEnd, entries, d(10), 2);
+    expect(w.rangeUsedKm).toBe(150);
+  });
+
+  it('nothing to compare without two points', () => {
+    expect(weeklyComparison(odo(mon(2), 1000), entries, d(10), 4)).toEqual([]);
+    expect(weeklyComparison({ readings: [] }, entries, d(10), 4)).toEqual([]);
+  });
+
+  it('a week the car did not move has no ratio, not Infinity', () => {
+    const still = odo(mon(2), 1000, r('a', mon(9), 1000));
+    const [w] = weeklyComparison(still, entries, d(10), 2);
+    expect(w.odoKm).toBe(0);
+    expect(w.ratio).toBeUndefined();
+    expect(w.diff).toBe(170);
+  });
+
+  it('totals', () => {
+    expect(
+      comparisonTotals([
+        { start: 0, end: 1, odoKm: 100, rangeUsedKm: 110, full: true, diff: 10 },
+        { start: 1, end: 2, odoKm: 100, rangeUsedKm: 90, full: true, diff: -10 },
+      ]),
+    ).toEqual({ odoKm: 200, rangeUsedKm: 200, ratio: 1 });
+    expect(comparisonTotals([])).toEqual({ odoKm: 0, rangeUsedKm: 0 });
+  });
+});

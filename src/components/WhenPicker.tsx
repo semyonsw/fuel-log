@@ -15,7 +15,7 @@ import { useEffect, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { t, type StringKey } from '../i18n';
-import { dayKey, dayLabel, formatTime } from '../lib/entries';
+import { dateLabel, formatTime } from '../lib/entries';
 import { colors, fonts, radius, spacing, TOUCH } from '../theme';
 import { ChevronIcon } from './icons';
 import { Chip, SectionLabel, Tap } from './ui';
@@ -33,10 +33,10 @@ export function WhenPicker({ at, onChange }: { at: number; onChange: (at: number
       <Tap
         onPress={() => pickDate(at, onChange)}
         accessibilityRole="button"
-        accessibilityLabel={t('components.when.date', { day: dayLabel(dayKey(at), Date.now()) })}
+        accessibilityLabel={t('components.when.date', { day: dateLabel(at, Date.now()) })}
         style={styles.dateRow}
       >
-        <Text style={styles.label}>{dayLabel(dayKey(at), Date.now())}</Text>
+        <Text style={styles.label}>{dateLabel(at, Date.now())}</Text>
         <Text style={[styles.label, styles.labelNum]}>{formatTime(at)}</Text>
         <ChevronIcon down color={colors.muted} />
       </Tap>

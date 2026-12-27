@@ -43,6 +43,7 @@ import { LogScreen } from './src/screens/LogScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { SummaryScreen } from './src/screens/SummaryScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
+import { useChatRequest } from './src/state/chatRequest';
 import { useChats } from './src/state/chats';
 import { useSettings } from './src/state/settings';
 import { setDayStart } from './src/lib/dayStart';
@@ -124,6 +125,13 @@ function Shell() {
   const closeForm = useCallback(() => setForm(null), []);
   const openChat = useCallback(() => setChatOpen(true), []);
   const closeChat = useCallback(() => setChatOpen(false), []);
+  // Another screen asked the chat to send something ("Ask AI" on Summary):
+  // open it; ChatScreen takes and sends the request. Already open, it just
+  // picks the request up.
+  const chatRequested = useChatRequest((s) => s.pending !== null);
+  useEffect(() => {
+    if (chatRequested) setChatOpen(true);
+  }, [chatRequested]);
   const labelEvent = useCallback(
     (e: TabLabelEvent) => setLabelsShown((shown) => nextLabelsShown(shown, e)),
     [],

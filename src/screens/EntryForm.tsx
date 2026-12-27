@@ -49,8 +49,11 @@ import {
   emptyDraft,
   formKinds,
   leadsWithRange,
+  refuelLiters,
   saveHint,
+  setRefuelMoney,
   validateDraft,
+  withRefuelDefaults,
   type Draft,
 } from '../lib/draft';
 import { currentRangeKm, nextRangeBaseline, rangeUsedById } from '../lib/entries';
@@ -87,7 +90,9 @@ const TITLE: Record<EntryKind, [StringKey, StringKey]> = {
 };
 
 /** Where a pre-filled value came from, shown next to its label. */
-export type FormMarkers = Partial<Record<'range' | 'distance' | 'at' | 'from' | 'to', string>>;
+export type FormMarkers = Partial<
+  Record<'range' | 'distance' | 'at' | 'from' | 'to' | 'perLiter', string>
+>;
 
 export function EntryForm({
   editing,
@@ -113,12 +118,20 @@ export function EntryForm({
 
   const [id] = useState(() => editing?.id ?? newId());
   const [draft, setDraft] = useState<Draft>(() =>
-    editing ? draftFromEntry(editing) : (initial ?? emptyDraft('trip', Date.now())),
+    editing
+      ? draftFromEntry(editing)
+      : withRefuelDefaults(initial ?? emptyDraft('trip', Date.now()), entries),
   );
   // Fixed at open: the refuel form is single-kind, the "+" form is trip/range.
   const [kindValues] = useState(() => KINDS.filter((k) => formKinds(draft.kind).includes(k)));
   const kinds = kindValues.map((value) => ({ value, label: t(KIND_LABEL[value]) }));
-  const [markers, setMarkers] = useState<FormMarkers>(initialMarkers ?? {});
+  const [markers, setMarkers] = useState<FormMarkers>(() =>
+    // A price per litre the form filled in itself says where it came from,
+    // like the GPS pre-fills, until the user types over it.
+    !editing && draft.kind === 'refuel' && draft.perLiter !== '' && !initial?.perLiter
+      ? { ...initialMarkers, perLiter: t('form.lastRefuelPrice') }
+      : (initialMarkers ?? {}),
+  );
   const [showErrors, setShowErrors] = useState(false);
   // While a finger is on the route map the page holds still, so a pinch that
   // drifts past the map's edge stays a zoom (see RouteMap).
@@ -166,6 +179,11 @@ export function EntryForm({
     // Editing a pre-filled field makes it the user's own value.
     if (key in markers) setMarkers((m) => ({ ...m, [key]: undefined }));
   };
+  const setMoney = (key: 'price' | 'perLiter', value: string) => {
+    setDraft((d) => setRefuelMoney(d, key, value));
+    if (key in markers) setMarkers((m) => ({ ...m, [key]: undefined }));
+  };
+  const liveLiters = draft.kind === 'refuel' ? refuelLiters(draft) : undefined;
 
   // Android back closes the form (the parent decides what "close" unmounts).
   useEffect(() => {
@@ -203,6 +221,8 @@ export function EntryForm({
   }, [focusStop]);
   const toRef = useRef<TextInput>(null);
   const distanceRef = useRef<TextInput>(null);
+  const perLiterRef = useRef<TextInput>(null);
+  const rangeAfterRef = useRef<TextInput>(null);
 
   const save = () => {
     if (!result.ok) {
@@ -430,33 +450,48 @@ export function EntryForm({
             bigRange
           ) : (
             <>
-              <View style={styles.pair}>
-                <View style={styles.flex}>
-                  <Field
-                    label={t('form.liters')}
-                    suffix={t('form.unit.l')}
-                    numeric
-                    keyboardType="decimal-pad"
-                    value={draft.liters}
-                    onChangeText={(v) => set('liters', v)}
-                    error={errors.liters}
-                    placeholder="30"
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <Field
-                    label={t('form.totalPaid')}
-                    suffix="AMD"
-                    numeric
-                    keyboardType="number-pad"
-                    value={draft.price}
-                    onChangeText={(v) => set('price', v)}
-                    error={errors.price}
-                    placeholder="15000"
-                  />
-                </View>
+              {/* Stacked, not paired: in the order the receipt is read, and a
+                  half-width "Price per litre" plus its "last refuel" tag would
+                  not fit a 360dp phone. */}
+              <Field
+                label={t('form.totalPaid')}
+                suffix="AMD"
+                numeric
+                keyboardType="number-pad"
+                value={draft.price}
+                onChangeText={(v) => setMoney('price', v)}
+                error={errors.price}
+                placeholder="15000"
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => perLiterRef.current?.focus()}
+              />
+              <View style={styles.bigBlock}>
+                <Field
+                  ref={perLiterRef}
+                  label={t('form.perLiter')}
+                  suffix={t('form.unit.amdPerL')}
+                  numeric
+                  keyboardType="decimal-pad"
+                  value={draft.perLiter}
+                  onChangeText={(v) => setMoney('perLiter', v)}
+                  error={errors.perLiter ?? errors.liters}
+                  marker={markers.perLiter}
+                  placeholder="530"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => rangeAfterRef.current?.focus()}
+                />
+                {liveLiters !== undefined ? (
+                  <Text style={styles.live}>
+                    <Text style={styles.liveNum}>
+                      {t('form.computedLiters', { liters: formatLiters(liveLiters) })}
+                    </Text>
+                  </Text>
+                ) : null}
               </View>
               <Field
+                ref={rangeAfterRef}
                 label={t('form.rangeAfter')}
                 suffix={km}
                 numeric

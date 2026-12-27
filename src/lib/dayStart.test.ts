@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   dayRange,
   dayStart,
+  dayNamed,
   DEFAULT_DAY_START_MIN,
   formatDayStart,
   getDayStart,
@@ -65,5 +66,14 @@ describe('day start', () => {
     expect(monthStart(at(2027, 1, 1, 4))).toBe(at(2027, 1, 1, 3, 30));
     expect(monthStart(at(2027, 1, 15), -1)).toBe(at(2026, 12, 1, 3, 30));
     expect(monthStart(at(2027, 1, 15), 1)).toBe(at(2027, 2, 1, 3, 30));
+  });
+
+  it('a picked calendar date means the day named after it', () => {
+    // A picker returns the date with some time of day; only the date counts.
+    expect(dayNamed(new Date(2026, 11, 27, 0, 0))).toBe(at(2026, 12, 27, 3, 30));
+    expect(dayNamed(new Date(2026, 11, 27, 23, 0))).toBe(at(2026, 12, 27, 3, 30));
+    expect(dayNamed(new Date(2026, 11, 27), 0)).toBe(at(2026, 12, 27));
+    // Round trip with logicalDate.
+    expect(dayNamed(logicalDate(at(2026, 12, 28, 2)))).toBe(dayStart(at(2026, 12, 28, 2)));
   });
 });

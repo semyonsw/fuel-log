@@ -13,10 +13,25 @@
  *
  * Errors are keyed by field and worded as the question the field asks, because
  * they are shown under the input itself, not in a banner.
+ *
+ * ── REFUEL: TOTAL ÷ PRICE PER LITRE ──────────────────────────────────────
+ *
+ * The receipt the user holds says what they paid and what a litre cost; the
+ * litres are arithmetic. So the form asks for the total and the price per
+ * litre and works the litres out — the stored `RefuelEntry` still holds
+ * `liters` and `priceAmd`, nothing downstream changes.
+ *
+ * `liters` stays on the draft as litres a source already KNOWS: a stored
+ * entry being edited, or an AI card. While it is set it wins, so opening an
+ * entry and saving it untouched writes back exactly the litres it had (the
+ * price per litre on screen is rounded and would drift them). Typing in the
+ * total or the price per litre clears it (`setRefuelMoney`), and from then on
+ * the litres follow what is on screen.
  */
 
 import { t } from '../i18n';
 import type { Entry, EntryKind, TrackPoint } from '../types';
+import { latestPricePerLiter } from './fuel';
 import { parseNumber } from './numbers';
 import { normalizePlace } from './places';
 
@@ -28,15 +43,19 @@ export type Draft = {
   to: string;
   distance: string;
   range: string;
+  /** Litres a source already knows (an edited entry, an AI card); never typed. See top. */
   liters: string;
+  /** The TOTAL paid, AMD. */
   price: string;
+  /** AMD per litre; with `price` it gives the litres. */
+  perLiter: string;
   /** A recorded GPS route rides along untouched; only trips keep it. */
   track?: TrackPoint[];
   note: string;
 };
 
 export type DraftErrors = Partial<
-  Record<'from' | 'to' | 'distance' | 'range' | 'liters' | 'price', string>
+  Record<'from' | 'to' | 'distance' | 'range' | 'liters' | 'price' | 'perLiter', string>
 >;
 
 export function emptyDraft(kind: EntryKind, now: number): Draft {
@@ -50,8 +69,43 @@ export function emptyDraft(kind: EntryKind, now: number): Draft {
     range: '',
     liters: '',
     price: '',
+    perLiter: '',
     note: '',
   };
+}
+
+/**
+ * A price per litre as the form shows it: two decimals at most, trailing
+ * zeros dropped ("530", "528.73"). Pumps price in whole dram, so a "530.0000001"
+ * from float division must read as the "530" the user typed.
+ */
+export function perLiterText(amdPerLiter: number): string {
+  const fixed = (Math.round(amdPerLiter * 100) / 100).toFixed(2);
+  return fixed.replace(/\.?0+$/, '');
+}
+
+/**
+ * A new refuel opens with the price per litre of the last priced refuel (by
+ * time, not list order): it changes a few times a year, so most refuels are
+ * "type the total, done". A refuel with no price says nothing about the price
+ * and is skipped (that is `latestPricePerLiter`'s rule too). Only fills an
+ * empty field on a draft with no known litres, so it never overrides an edit.
+ */
+export function withRefuelDefaults(d: Draft, entries: Entry[]): Draft {
+  if (d.kind !== 'refuel' || d.perLiter.trim() !== '' || d.liters.trim() !== '') return d;
+  const last = latestPricePerLiter(entries);
+  return last === undefined ? d : { ...d, perLiter: perLiterText(last) };
+}
+
+/**
+ * The total or the price per litre typed in the form. Either makes the
+ * litres follow the screen again (clears the known `liters`) — except the
+ * total on a refuel with no price per litre to divide by: that is an old
+ * refuel saved without a price, and adding its total keeps its litres.
+ */
+export function setRefuelMoney(d: Draft, key: 'price' | 'perLiter', value: string): Draft {
+  const keepLiters = key === 'price' && d.perLiter.trim() === '';
+  return { ...d, [key]: value, liters: keepLiters ? d.liters : '' };
 }
 
 /**
@@ -113,7 +167,13 @@ export function draftFromEntry(e: Entry): Draft {
     if (e.track) draft.track = e.track;
   } else if (e.kind === 'refuel') {
     draft.liters = str(e.liters);
-    draft.price = str(e.priceAmd);
+    // An old refuel saved with no price shows both money fields empty: there
+    // is no price per litre to show, and "0" would read as a free tank. It
+    // then needs a total to save (its litres are kept: see setRefuelMoney).
+    if (e.priceAmd > 0 && e.liters > 0) {
+      draft.price = str(e.priceAmd);
+      draft.perLiter = perLiterText(e.priceAmd / e.liters);
+    }
   }
   return draft;
 }
@@ -134,6 +194,55 @@ function positive(raw: string, missing: string): Parsed {
   const parsed = optional(raw);
   if (parsed.error) return parsed;
   return parsed.value === undefined || parsed.value <= 0 ? { error: missing } : parsed;
+}
+
+/**
+ * Computed litres are kept to six decimals, not the receipt's two: the price
+ * per litre is read back as priceAmd ÷ liters (edit, next refuel's pre-fill,
+ * summaries), and two-decimal litres would turn a typed 530 into 530.04.
+ * Six keep it exact at two decimals for any real refuel; every screen shows
+ * litres rounded anyway.
+ */
+const LITERS_DECIMALS = 1e6;
+
+type RefuelMoney = { liters?: number; priceAmd?: number; errors: DraftErrors };
+
+/**
+ * The refuel's litres and whole-AMD total, or what is wrong — known litres
+ * when the draft has them (see top), else total ÷ price per litre.
+ */
+function refuelMoney(d: Draft): RefuelMoney {
+  const errors: DraftErrors = {};
+  const price = positive(d.price, t('form.err.price'));
+  // Money is whole AMD throughout the model; a total that rounds to 0 is no price.
+  const priceAmd = price.value === undefined ? undefined : Math.round(price.value);
+  if (price.error) errors.price = price.error;
+  else if (priceAmd !== undefined && priceAmd < 1) errors.price = t('form.err.price');
+
+  if (d.liters.trim() !== '') {
+    const liters = positive(d.liters, t('form.err.liters'));
+    if (liters.error) errors.liters = liters.error;
+    return { liters: liters.value, priceAmd, errors };
+  }
+
+  const perLiter = positive(d.perLiter, t('form.err.perLiter'));
+  if (perLiter.error) errors.perLiter = perLiter.error;
+  if (priceAmd === undefined || perLiter.value === undefined || errors.price) {
+    return { priceAmd, errors };
+  }
+  const liters = Math.round((priceAmd / perLiter.value) * LITERS_DECIMALS) / LITERS_DECIMALS;
+  // A price per litre so big the litres vanish (or overflow) is a slip, not data.
+  if (!Number.isFinite(liters) || liters <= 0) {
+    errors.perLiter = t('form.err.perLiter');
+    return { priceAmd, errors };
+  }
+  return { liters, priceAmd, errors };
+}
+
+/** The litres the refuel would save with, for the form's live "= 24.6 L"; undefined until valid. */
+export function refuelLiters(d: Draft): number | undefined {
+  const m = refuelMoney(d);
+  return Object.keys(m.errors).length === 0 ? m.liters : undefined;
 }
 
 export function validateDraft(
@@ -176,12 +285,14 @@ export function validateDraft(
     return { ok: true, entry: { ...base, kind: 'reading', rangeKm: range.value } };
   }
 
-  const liters = positive(d.liters, t('form.err.liters'));
-  const price = positive(d.price, t('form.err.price'));
-  if (liters.error) errors.liters = liters.error;
-  if (price.error) errors.price = price.error;
+  const money = refuelMoney(d);
+  Object.assign(errors, money.errors);
   if (range.error) errors.range = range.error;
-  if (liters.value === undefined || price.value === undefined || range.error) {
+  if (
+    Object.keys(errors).length > 0 ||
+    money.liters === undefined ||
+    money.priceAmd === undefined
+  ) {
     return { ok: false, errors };
   }
   return {
@@ -189,9 +300,8 @@ export function validateDraft(
     entry: {
       ...base,
       kind: 'refuel',
-      liters: liters.value,
-      // Money is whole AMD throughout the model.
-      priceAmd: Math.round(price.value),
+      liters: money.liters,
+      priceAmd: money.priceAmd,
       ...(range.value !== undefined ? { rangeKm: range.value } : {}),
     },
   };
@@ -205,6 +315,7 @@ const FIELD_KEYS = {
   range: 'form.rangeLeft',
   liters: 'form.liters',
   price: 'form.totalPaid',
+  perLiter: 'form.perLiter',
 } as const satisfies Record<keyof DraftErrors, string>;
 
 /**

@@ -23,9 +23,11 @@
  */
 
 import type { Entry, RefuelEntry, TripEntry } from '../types';
+import { dayStart } from './dayStart';
 import {
   dayKey,
   formatTime,
+  logicalDayKey,
   periodStart,
   rangeUsedById,
   sortNewestFirst,
@@ -111,7 +113,7 @@ export type Facts = {
   thisMonth: PeriodFacts & { month: string };
   lastMonth: PeriodFacts & { month: string };
   allTime: PeriodFacts & { from: string | null };
-  /** The last HISTORY_MONTHS calendar months, oldest first, ending with this one. */
+  /** The last HISTORY_MONTHS months (from the 1st at day start), oldest first, ending with this one. */
   byMonth: MonthFacts[];
   currentRangeKm: number | null;
   /** When the dashboard last said that, "YYYY-MM-DD HH:MM". */
@@ -292,7 +294,7 @@ type Pace = { kmDriven: number | null; rangeUsed: number | null };
 function dailyPace(entries: Entry[], now: number): Pace {
   if (entries.length === 0) return { kmDriven: null, rangeUsed: null };
   const first = Math.min(...entries.map((e) => e.at));
-  const from = Math.max(now - PACE_DAYS * DAY, new Date(first).setHours(0, 0, 0, 0));
+  const from = Math.max(now - PACE_DAYS * DAY, dayStart(first));
   const days = Math.max(1, (now - from) / DAY);
   const s = summarize(entries, from, now + 1);
   return { kmDriven: r1(s.distanceKm / days), rangeUsed: r1(s.rangeUsedKm / days) };
@@ -348,7 +350,7 @@ function routes(entries: Entry[], kmPerL: number | undefined): RouteFact[] {
 }
 
 /**
- * The four calendar periods and all time, each as `periodFacts`. Open-ended
+ * The four periods (starting at the day-start time) and all time, each as `periodFacts`. Open-ended
  * like the Summary tiles and month charts, so an entry dated later today (or
  * later this month) counts the same everywhere the user can read a total.
  */
@@ -365,7 +367,7 @@ function periods(entries: Entry[], now: number, kmPerL: number | undefined) {
     thisWeek: { from: dayKey(week), ...p(week, end) },
     thisMonth: { month: monthKey(month), ...p(month, end) },
     lastMonth: { month: monthKey(prevMonth), ...p(prevMonth, month) },
-    allTime: { from: first === undefined ? null : dayKey(first), ...p(0, end) },
+    allTime: { from: first === undefined ? null : logicalDayKey(first), ...p(0, end) },
   };
 }
 

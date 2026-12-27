@@ -26,6 +26,7 @@
 
 import { t } from '../i18n';
 import type { Entry, RefuelEntry, TripEntry } from '../types';
+import { dayStart } from './dayStart';
 import { rangeUsedById } from './entries';
 import { parseNumber } from './numbers';
 
@@ -190,22 +191,23 @@ export function periodFuelCost(
   return cost;
 }
 
-/** Local midnight of the day containing `at`, moved `days` days, via Date so DST stays whole. */
+/**
+ * Start of the app's day containing `at` (at the day-start time, see
+ * dayStart.ts), moved `days` days, via Date so DST stays whole. The custom
+ * period's FROM and TO are held as these, so 02:00 picks "yesterday" too.
+ */
 export function shiftDay(at: number, days: number): number {
-  const d = new Date(at);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + days);
-  return d.getTime();
+  return dayStart(at, days);
 }
 
-/** [start of FROM, start of the day after TO) — both inclusive days, in local time. */
+/** [start of FROM, start of the day after TO) — both inclusive app days. */
 export function customPeriod(fromDay: number, toDay: number): [number, number] {
   const a = shiftDay(Math.min(fromDay, toDay), 0);
   const b = shiftDay(Math.max(fromDay, toDay), 1);
   return [a, b];
 }
 
-/** The custom range's stepper rules: FROM ≤ TO ≤ today. Returns the clamped pair. */
+/** The custom range's stepper rules: FROM ≤ TO ≤ today (the app's today). Returns the clamped pair. */
 export function clampCustomRange(fromDay: number, toDay: number, now: number): [number, number] {
   const today = shiftDay(now, 0);
   const to = Math.min(shiftDay(toDay, 0), today);

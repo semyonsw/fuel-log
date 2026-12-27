@@ -3,7 +3,7 @@
  *
  * ── WHAT IS IN IT ────────────────────────────────────────────────────────
  *
- * Entries, AI chats (text only — photos are never kept), the typed
+ * Entries, the odometer (purchase + readings), AI chats (text only — photos are never kept), the typed
  * consumption, the chosen model, and the Gemini API key. The key is in plain
  * text because the user asked for a backup that restores a fresh install
  * completely; whoever has the file can use the key. Files written by 1.7.x
@@ -32,9 +32,9 @@
  */
 
 import { t } from '../i18n';
-import type { Entry } from '../types';
+import type { Entry, Odometer } from '../types';
 import { sanitizeChats, type Chat } from './chat';
-import { sanitizeEntries } from './sanitize';
+import { sanitizeEntries, sanitizeOdometer } from './sanitize';
 
 export const BACKUP_APP = 'fuel-log';
 export const BACKUP_FORMAT = 1;
@@ -50,6 +50,7 @@ export type Backup = {
   exportedAt: string;
   appVersion: string;
   entries: Entry[];
+  odometer: Odometer;
   chats: Chat[];
   settings: BackupSettings;
   geminiApiKey: string;
@@ -57,6 +58,7 @@ export type Backup = {
 
 export function buildBackup(input: {
   entries: Entry[];
+  odometer: Odometer;
   chats: Chat[];
   settings: BackupSettings;
   apiKey: string;
@@ -69,6 +71,7 @@ export function buildBackup(input: {
     exportedAt: new Date(input.now).toISOString(),
     appVersion: input.appVersion,
     entries: input.entries,
+    odometer: input.odometer,
     chats: input.chats,
     settings: input.settings,
     geminiApiKey: input.apiKey,
@@ -81,8 +84,10 @@ export function serializeBackup(b: Backup): string {
 }
 
 /** A backup as read from a file: fields older files lack are `undefined`, not empty. */
-export type ImportedBackup = Omit<Backup, 'chats' | 'settings'> & {
+export type ImportedBackup = Omit<Backup, 'chats' | 'settings' | 'odometer'> & {
   chats?: Chat[];
+  /** Absent in files written before the odometer existed; the phone's odometer is then left alone. */
+  odometer?: Odometer;
   settings: Partial<BackupSettings>;
 };
 
@@ -115,6 +120,9 @@ export function parseBackup(text: string): ParsedBackup {
       exportedAt: typeof o.exportedAt === 'string' ? o.exportedAt : '',
       appVersion: typeof o.appVersion === 'string' ? o.appVersion : '',
       entries: sanitizeEntries(o.entries),
+      ...(typeof o.odometer === 'object' && o.odometer !== null
+        ? { odometer: sanitizeOdometer(o.odometer) }
+        : {}),
       ...(Array.isArray(o.chats) ? { chats: sanitizeChats(o.chats) } : {}),
       settings: {
         ...(consumption === undefined ? {} : { consumption }),
@@ -168,6 +176,24 @@ export function mergeById<T extends { id: string }>(
     byId.set(x.id, kept);
   }
   return { items: [...byId.values()], added, updated };
+}
+
+/**
+ * The odometer after an import. Replace takes the file's outright. Merge
+ * keeps the phone's purchase if it has one (it is what the phone's readings
+ * were checked against) and adds the file's readings by id; lib/odometer
+ * copes with a merged reading that does not fit the order.
+ */
+export function importedOdometer(
+  phone: Odometer,
+  file: Odometer | undefined,
+  mode: 'merge' | 'replace',
+): Odometer {
+  if (!file) return phone;
+  if (mode === 'replace') return file;
+  const setup = phone.setup ?? file.setup;
+  const readings = mergeById(phone.readings, file.readings).items;
+  return setup ? { setup, readings } : { readings };
 }
 
 /**

@@ -5,6 +5,8 @@
  * these are purely presentational (how a delta or a unit reads).
  */
 
+import { dayRange } from '../lib/dayStart';
+
 /** A bare number with at most one decimal: 15 → "15", 14.25 → "14.3". */
 export function formatDelta(n: number): string {
   const r = Math.round(n * 10) / 10;
@@ -21,11 +23,7 @@ export function splitUnit(formatted: string): [string, string] {
   return i < 0 ? [formatted, ''] : [formatted.slice(0, i), formatted.slice(i + 1)];
 }
 
-/** Local [start, end) of the day containing `at`, via Date so DST days stay whole. */
+/** [start, end) of the app's day containing `at` (from the day-start time, see lib/dayStart). */
 export function dayBounds(at: number): [number, number] {
-  const d = new Date(at);
-  d.setHours(0, 0, 0, 0);
-  const start = d.getTime();
-  d.setDate(d.getDate() + 1);
-  return [start, d.getTime()];
+  return dayRange(at);
 }

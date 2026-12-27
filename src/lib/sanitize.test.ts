@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { reading, refuel, trip } from './entries.fixtures';
-import { sanitizeEntries } from './sanitize';
+import { sanitizeEntries, sanitizeOdometer } from './sanitize';
 
 /**
  * What survives a read-back: rows the app wrote come through unchanged; rows
@@ -167,5 +167,51 @@ describe('sanitizeEntries on a 1.7.x log', () => {
     // Only refuels had these fields; nothing else is rewritten.
     const t = { ...trip('t', 0, 'a', 'b'), station: 'x' };
     expect(sanitizeEntries([t])).toEqual([t]);
+  });
+});
+
+describe('sanitizeOdometer', () => {
+  it('keeps what the app wrote', () => {
+    const o = {
+      setup: { purchasedAt: 5, purchaseKm: 78000 },
+      readings: [{ id: 'a', at: 10, km: 78100 }],
+    };
+    expect(sanitizeOdometer(o)).toEqual(o);
+    expect(sanitizeOdometer({ setup: { purchasedAt: 5, purchaseKm: 0 }, readings: [] })).toEqual({
+      setup: { purchasedAt: 5, purchaseKm: 0 },
+      readings: [],
+    });
+  });
+
+  it('reads nothing, or garbage, as "not set up"', () => {
+    expect(sanitizeOdometer(undefined)).toEqual({ readings: [] });
+    expect(sanitizeOdometer(null)).toEqual({ readings: [] });
+    expect(sanitizeOdometer('x')).toEqual({ readings: [] });
+    expect(sanitizeOdometer({ readings: 'x' })).toEqual({ readings: [] });
+  });
+
+  it('drops a purchase without a usable date or km', () => {
+    expect(sanitizeOdometer({ setup: { purchasedAt: NaN, purchaseKm: 1 } })).toEqual({
+      readings: [],
+    });
+    expect(sanitizeOdometer({ setup: { purchasedAt: 1, purchaseKm: -1 } })).toEqual({
+      readings: [],
+    });
+    expect(sanitizeOdometer({ setup: { purchasedAt: 1 } })).toEqual({ readings: [] });
+  });
+
+  it('drops bad readings and extra keys, keeps the good ones', () => {
+    expect(
+      sanitizeOdometer({
+        readings: [
+          { id: 'a', at: 1, km: 2, extra: true },
+          { id: 3, at: 1, km: 2 },
+          { id: 'b', at: '1', km: 2 },
+          { id: 'c', at: 1, km: Infinity },
+          null,
+          [],
+        ],
+      }),
+    ).toEqual({ readings: [{ id: 'a', at: 1, km: 2 }] });
   });
 });

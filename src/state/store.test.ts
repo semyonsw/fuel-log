@@ -19,7 +19,7 @@ const stored = (state: unknown) =>
 
 beforeEach(async () => {
   await flush();
-  useLog.setState({ entries: [], hydrated: false });
+  useLog.setState({ entries: [], odometer: { readings: [] }, hydrated: false });
   await AsyncStorage.removeItem(STORAGE_KEY);
 });
 
@@ -68,11 +68,14 @@ describe('edits', () => {
 });
 
 describe('persistence', () => {
-  it('writes only the entries, under fuel-log/v1, version 1', async () => {
+  it('writes only the entries and the odometer, under fuel-log/v1, version 1', async () => {
     useLog.getState().add(reading('r1', 0, 122));
     await flush();
     const blob = JSON.parse((await AsyncStorage.getItem(STORAGE_KEY))!);
-    expect(blob).toEqual({ version: 1, state: { entries: [reading('r1', 0, 122)] } });
+    expect(blob).toEqual({
+      version: 1,
+      state: { entries: [reading('r1', 0, 122)], odometer: { readings: [] } },
+    });
   });
 
   it('reads the real notes back after a relaunch', async () => {
@@ -120,6 +123,80 @@ describe('persistence', () => {
     });
     await useLog.persist.rehydrate();
     expect(useLog.getState().entries).toEqual([reading('ok', 0, 5)]);
+  });
+});
+
+describe('odometer', () => {
+  const setup = { purchasedAt: 100, purchaseKm: 78000 };
+  const o1 = { id: 'o1', at: 200, km: 78100 };
+  const o2 = { id: 'o2', at: 300, km: 78200 };
+
+  it('starts not set up', () => {
+    expect(useLog.getState().odometer).toEqual({ readings: [] });
+  });
+
+  it('sets up, adds, edits and removes readings', () => {
+    const s = useLog.getState();
+    s.setOdometerSetup(setup);
+    s.saveOdometerReading(o1);
+    s.saveOdometerReading(o2);
+    s.saveOdometerReading({ ...o1, km: 78150 });
+    expect(useLog.getState().odometer).toEqual({
+      setup,
+      readings: [{ ...o1, km: 78150 }, o2],
+    });
+    useLog.getState().removeOdometerReading('o2');
+    useLog.getState().removeOdometerReading('missing');
+    expect(useLog.getState().odometer.readings).toEqual([{ ...o1, km: 78150 }]);
+  });
+
+  it('editing the purchase keeps the readings; removing it drops them too', () => {
+    useLog.getState().setOdometerSetup(setup);
+    useLog.getState().saveOdometerReading(o1);
+    useLog.getState().setOdometerSetup({ ...setup, purchaseKm: 77000 });
+    expect(useLog.getState().odometer).toEqual({
+      setup: { ...setup, purchaseKm: 77000 },
+      readings: [o1],
+    });
+    useLog.getState().setOdometerSetup(undefined);
+    expect(useLog.getState().odometer).toEqual({ readings: [] });
+  });
+
+  it('does not touch the entries', () => {
+    useLog.getState().add(reading('r1', 0, 122));
+    useLog.getState().setOdometerSetup(setup);
+    expect(useLog.getState().entries).toEqual([reading('r1', 0, 122)]);
+  });
+
+  it('survives a relaunch', async () => {
+    useLog.getState().setOdometerSetup(setup);
+    useLog.getState().saveOdometerReading(o1);
+    await flush();
+    const blob = (await AsyncStorage.getItem(STORAGE_KEY))!;
+    useLog.setState({ odometer: { readings: [] }, hydrated: false });
+    await flush();
+    await AsyncStorage.setItem(STORAGE_KEY, blob);
+    await useLog.persist.rehydrate();
+    expect(useLog.getState().odometer).toEqual({ setup, readings: [o1] });
+  });
+
+  it('a blob from before the odometer loads its entries and reads as not set up', async () => {
+    useLog.setState({ odometer: { setup, readings: [o1] } });
+    await stored({ entries: [reading('r1', 0, 122)] });
+    await useLog.persist.rehydrate();
+    expect(useLog.getState().entries).toEqual([reading('r1', 0, 122)]);
+    expect(useLog.getState().odometer).toEqual({ readings: [] });
+    expect(useLog.getState().hydrated).toBe(true);
+  });
+
+  it('a garbled odometer is cleaned, not a crash', async () => {
+    await stored({
+      entries: [reading('r1', 0, 122)],
+      odometer: { setup: { purchasedAt: 'x' }, readings: [o1, { id: 'bad' }] },
+    });
+    await useLog.persist.rehydrate();
+    expect(useLog.getState().entries).toEqual([reading('r1', 0, 122)]);
+    expect(useLog.getState().odometer).toEqual({ readings: [o1] });
   });
 });
 

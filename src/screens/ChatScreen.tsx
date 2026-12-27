@@ -41,6 +41,15 @@
  * Settings (components/AiSection), which also says plainly what is sent; the
  * key itself stays on the phone.
  *
+ * ── ASKED FROM ELSEWHERE ─────────────────────────────────────────────────
+ *
+ * Another screen can hand the chat a prepared message (state/chatRequest:
+ * the Summary's "Ask AI" on the cost estimate). App opens the chat for it;
+ * here it is taken (read and cleared at once, so it goes out once) and sent
+ * as the first message of a NEW chat, never appended to whatever chat was
+ * open. Without a key it is not lost: it waits in the composer under the
+ * usual "add a key" notice.
+ *
  * The cards, fields and sheets live in components/chat; this file owns the
  * thread, the request and the one place that writes to the log (`approve`).
  */
@@ -92,6 +101,7 @@ import { errorText, sendChat, type ChatResult, type Turn } from '../lib/gemini';
 import { newId } from '../lib/id';
 import { modelLabel, resolveModel } from '../lib/models';
 import { takePhoto, type Photo } from '../services/photo';
+import { useChatRequest, type ChatRequest } from '../state/chatRequest';
 import { useChats } from '../state/chats';
 import { useSettings } from '../state/settings';
 import { useLog } from '../state/store';
@@ -217,11 +227,24 @@ export function ChatScreen({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const send = async () => {
-    const body = text.trim();
-    const open = openId.current;
-    if ((!body && !pending) || (open !== null && aborts.current.has(open))) return;
+  /**
+   * Sends the composer (text and photo) to the open chat, or, given `request`,
+   * that message alone as the first message of a new chat; the composer is
+   * then left as it was.
+   */
+  const send = async (request?: ChatRequest) => {
+    const body = (request ? request.text : text).trim();
+    const photo = request ? null : pending;
+    const open = request ? null : openId.current;
+    if ((!body && !photo) || (open !== null && aborts.current.has(open))) return;
     if (!apiKey) {
+      if (request) {
+        // Kept for when a key is added: Send then starts the new chat with it.
+        openChat(null);
+        setView('thread');
+        setPending(null);
+        setText(request.text);
+      }
       setNotice(t('chat.noKey'));
       return;
     }
@@ -232,17 +255,25 @@ export function ChatScreen({ onClose }: { onClose: () => void }) {
       role: 'user',
       text: body,
       at: now,
-      ...(pending ? { hasPhoto: true } : {}),
+      ...(photo ? { hasPhoto: true } : {}),
     };
-    if (pending) photos.current.set(userMsg.id, pending);
-    const existing = useChats.getState().chats.find((x) => x.id === open);
-    const c = appendMessage(existing ?? newChat(newId(), now), userMsg);
+    if (photo) photos.current.set(userMsg.id, photo);
+    const existing =
+      open === null ? undefined : useChats.getState().chats.find((x) => x.id === open);
+    const fresh = newChat(newId(), now);
+    const c = appendMessage(
+      existing ?? (request?.title ? { ...fresh, title: request.title } : fresh),
+      userMsg,
+    );
     const ctrl = new AbortController();
     aborts.current.set(c.id, ctrl);
     putChat(c);
     openChat(c.id);
-    setText('');
-    setPending(null);
+    if (request) setView('thread');
+    else {
+      setText('');
+      setPending(null);
+    }
     setSendingIds((ids) => [...ids, c.id]);
 
     // Refs are handed out for this request only; the answer is read with the same map.
@@ -264,6 +295,18 @@ export function ChatScreen({ onClose }: { onClose: () => void }) {
     if (!latest) return;
     putChat(appendMessage(latest, toReply(res, ctx)));
   };
+
+  // A request from another screen. The effect must not re-run on every
+  // render's new `send`, so it reads the latest one through a ref; `take`
+  // clears the request as it reads it, so a second run sends nothing.
+  const requested = useChatRequest((s) => s.pending);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    if (!requested) return;
+    const r = useChatRequest.getState().take();
+    if (r) void sendRef.current(r);
+  }, [requested]);
 
   const currentChat = () => useChats.getState().chats.find((x) => x.id === chatId);
 
@@ -393,7 +436,7 @@ export function ChatScreen({ onClose }: { onClose: () => void }) {
               canSend={!sending && (!!text.trim() || !!pending)}
               bottom={insets.bottom}
               onAttach={attach}
-              onSend={send}
+              onSend={() => void send()}
             />
           </>
         )}

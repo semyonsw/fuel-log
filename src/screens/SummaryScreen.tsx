@@ -3,7 +3,13 @@
  * refuels (tap to edit, or add one for a past date) and the fuel calculator.
  * (Export/import lives on Settings, in DataSection.)
  *
- * Periods are Today / Week / Month / All / Custom, opening on Today. Custom
+ * Periods are Today / Week / Month / All / Custom, opening on Today. Today,
+ * Week and Month have ◀ ▶ around a title ("Yesterday", "21–27 Dec",
+ * "November 2026") to step back a day, week or month, as far as the period
+ * of the oldest entry and no further forward than now (lib/periodNav);
+ * switching tab goes back to the current period. Every period's days start at
+ * the day-start time (lib/dayStart), so the 01:30 drive home is the
+ * evening's. Custom
  * shows FROM and TO day steppers (FROM ≤ TO ≤ today) and ends at the start of
  * the day after TO, so TO is a whole day. − / + repeat while held; tapping the day opens the
  * calendar, for jumps of weeks. Every section but the calculator follows the
@@ -45,10 +51,10 @@ import { useNow } from '../components/useNow';
 import { t, type StringKey } from '../i18n';
 import { consumptionNote, consumptionSource } from '../lib/consumption';
 import {
-  dayKey,
   dayLabel,
   formatTime,
   groupByDay,
+  logicalDayKey,
   periodStart,
   sortNewestFirst,
   summarize,
@@ -64,6 +70,7 @@ import {
   type CalcMode,
 } from '../lib/fuel';
 import { formatAmd, formatKm, formatLiters } from '../lib/numbers';
+import { clampOffset, minOffset, navBounds, navLabel, type NavPeriod } from '../lib/periodNav';
 import {
   monthBounds,
   monthChange,
@@ -101,19 +108,38 @@ export function SummaryScreen({
   const entries = useLog((s) => s.entries);
   const consumption = useSettings((s) => s.consumption);
   const now = useNow();
-  const [period, setPeriod] = useState<Period>('today');
+  const [period, setPeriodState] = useState<Period>('today');
+  // Periods back from the current one (0 = today / this week / this month).
+  const [offset, setOffset] = useState(0);
+  const setPeriod = (p: Period) => {
+    setPeriodState(p);
+    setOffset(0);
+  };
   // Custom starts as this month so far; not remembered between launches.
   const [custom, setCustom] = useState<[number, number]>(() => [
     periodStart('month', Date.now()),
     shiftDay(Date.now(), 0),
   ]);
 
+  const nav: NavPeriod | undefined =
+    period === 'today' || period === 'week' || period === 'month' ? period : undefined;
+  const oldest = useMemo(
+    () => (entries.length ? Math.min(...entries.map((e) => e.at)) : undefined),
+    [entries],
+  );
+  const minOff = nav ? minOffset(nav, now, oldest) : 0;
+  // Clamped on read, so deleting the oldest entry never leaves a stale step behind.
+  const off = clampOffset(offset, minOff);
+  const step = (dir: 1 | -1) => setOffset(clampOffset(off + dir, minOff));
+
   const [from, to] = useMemo<[number, number]>(
     () =>
       period === 'custom'
         ? customPeriod(custom[0], custom[1])
-        : [periodStart(period, now), Infinity],
-    [period, custom, now],
+        : nav
+          ? navBounds(nav, now, off)
+          : [periodStart('all', now), Infinity],
+    [period, nav, custom, now, off],
   );
   const total = useMemo(() => summarize(entries, from, to), [entries, from, to]);
   const kmPerL = useMemo(() => effectiveKmPerLiter(entries, consumption), [entries, consumption]);
@@ -200,6 +226,31 @@ export function SummaryScreen({
         onChange={setPeriod}
       />
 
+      {nav ? (
+        <View style={styles.navRow}>
+          <NavBtn
+            left
+            label={t(`summary.nav.prev.${nav}`)}
+            disabled={off <= minOff}
+            onPress={() => step(-1)}
+          />
+          <Text
+            style={styles.navTitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            accessibilityRole="header"
+            accessibilityLiveRegion="polite"
+          >
+            {navLabel(nav, now, off)}
+          </Text>
+          <NavBtn
+            label={t(`summary.nav.next.${nav}`)}
+            disabled={off >= 0}
+            onPress={() => step(1)}
+          />
+        </View>
+      ) : null}
+
       {period === 'custom' ? (
         <View style={styles.rangeRow}>
           {[t('summary.range.from'), t('summary.range.to')].map((label, i) => (
@@ -216,12 +267,12 @@ export function SummaryScreen({
                   accessibilityRole="button"
                   accessibilityLabel={t('summary.range.pick', {
                     label,
-                    day: dayLabel(dayKey(custom[i]), now),
+                    day: dayLabel(logicalDayKey(custom[i]), now),
                   })}
                   style={styles.stepValTap}
                 >
                   <Text style={styles.stepVal} numberOfLines={1} adjustsFontSizeToFit>
-                    {dayLabel(dayKey(custom[i]), now)}
+                    {dayLabel(logicalDayKey(custom[i]), now)}
                   </Text>
                 </Tap>
                 <StepBtn
@@ -302,7 +353,7 @@ export function SummaryScreen({
               <DropIcon />
               <View style={styles.refuelBody}>
                 <Text style={styles.refuelWhen}>
-                  {dayLabel(dayKey(e.at), now)} · {formatTime(e.at)}
+                  {dayLabel(logicalDayKey(e.at), now)} · {formatTime(e.at)}
                 </Text>
                 <Text style={styles.refuelMain}>
                   {formatLiters(e.liters)} · {formatAmd(e.priceAmd)}
@@ -501,6 +552,33 @@ function Calculator({ entries }: { entries: Entry[] }) {
   );
 }
 
+/** ◀ / ▶ beside the period title: a full 48dp target, dimmed and inert at a limit. */
+function NavBtn({
+  left = false,
+  label,
+  disabled,
+  onPress,
+}: {
+  left?: boolean;
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Tap
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      hitSlop={4}
+      style={styles.navBtn}
+    >
+      <ChevronIcon left={left} size={20} color={disabled ? colors.faint : colors.accent} />
+    </Tap>
+  );
+}
+
 function StepBtn({ dir, label, onStep }: { dir: 1 | -1; label: string; onStep: () => void }) {
   const hold = useHoldRepeat(onStep);
   return (
@@ -570,6 +648,32 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   section: { marginTop: spacing.sm, marginBottom: -spacing.sm },
+  navRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginVertical: -spacing.xs,
+  },
+  navBtn: {
+    width: TOUCH,
+    height: TOUCH,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navTitle: {
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'center',
+    color: colors.text,
+    fontFamily: fonts.ui,
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
+  },
   rangeRow: { flexDirection: 'row', gap: spacing.md },
   rangeCol: { flex: 1, gap: 6, minWidth: 0 },
   stepper: {

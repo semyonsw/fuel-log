@@ -16,7 +16,7 @@
  *    because everything written by the app itself is already well-formed.
  */
 
-import type { Entry, TrackPoint } from '../types';
+import type { Entry, Odometer, OdometerReading, TrackPoint } from '../types';
 
 /** Refuel fields 1.7.x recorded and this build dropped; stripped so they do not ride along forever. */
 const RETIRED_REFUEL_KEYS = ['station', 'address', 'grade', 'odometerKm'];
@@ -73,4 +73,28 @@ export function sanitizeEntries(raw: unknown): Entry[] {
     if (e) out.push(e);
   }
   return out;
+}
+
+/**
+ * The odometer as read back. A purchase without a usable date or km is no
+ * purchase (the feature reads as off), and a reading without a time or a
+ * non-negative km is dropped. Order is not checked here: lib/odometer never
+ * counts a reading that goes down as negative driving.
+ */
+export function sanitizeOdometer(raw: unknown): Odometer {
+  const o = (typeof raw === 'object' && raw !== null ? raw : {}) as Row;
+  const s = o.setup as Row | undefined;
+  const setup =
+    typeof s === 'object' && s !== null && finite(s.purchasedAt) && nonNegative(s.purchaseKm)
+      ? { purchasedAt: s.purchasedAt, purchaseKm: s.purchaseKm as number }
+      : undefined;
+  const readings: OdometerReading[] = [];
+  if (Array.isArray(o.readings)) {
+    for (const r of o.readings as Row[]) {
+      if (typeof r !== 'object' || r === null) continue;
+      if (typeof r.id !== 'string' || !finite(r.at) || !nonNegative(r.km)) continue;
+      readings.push({ id: r.id, at: r.at, km: r.km as number });
+    }
+  }
+  return setup ? { setup, readings } : { readings };
 }

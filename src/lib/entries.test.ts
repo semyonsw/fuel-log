@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   drivenKm,
@@ -6,16 +6,21 @@ import {
   tripRangeUsedKm,
   currentRangeKm,
   nextRangeBaseline,
+  dateLabel,
   dayKey,
   dayLabel,
   formatTime,
   groupByDay,
+  logicalDayKey,
   periodStart,
   rangeUsedById,
   sortNewestFirst,
   summarize,
 } from './entries';
+import { DEFAULT_DAY_START_MIN, setDayStart } from './dayStart';
 import { at, reading, realNotes, refuel, trip } from './entries.fixtures';
+
+afterEach(() => setDayStart(DEFAULT_DAY_START_MIN));
 /**
  * The derived numbers, checked against the real notes first and then against the
  * cases that would make them lie: a refuel in between, a dashboard that ticks up.
@@ -172,6 +177,33 @@ describe('days and times', () => {
     expect(dayLabel('2025-10-15', now)).toBe('Wed, 15 Oct 2025');
   });
 
+  it('logical day keys name the day a moment counts for', () => {
+    expect(logicalDayKey(at(16, 1, 0))).toBe('2026-10-15');
+    expect(logicalDayKey(at(16, 3, 29))).toBe('2026-10-15');
+    expect(logicalDayKey(at(16, 3, 30))).toBe('2026-10-16');
+    expect(logicalDayKey(at(1, 2, 0, 0, 2027))).toBe('2026-12-31');
+    // The calendar key of a timestamp does not move.
+    expect(dayKey(at(16, 1, 0))).toBe('2026-10-16');
+  });
+
+  it('Today and Yesterday follow the day start', () => {
+    // 02:00 on the 17th is still the 16th's day.
+    expect(dayLabel('2026-10-16', at(17, 2, 0))).toBe('Today');
+    expect(dayLabel('2026-10-15', at(17, 2, 0))).toBe('Yesterday');
+    expect(dayLabel('2026-10-17', at(17, 3, 30))).toBe('Today');
+    // At 01:00 on New Year's Day, the year is still the old one: no year shown.
+    expect(dayLabel('2026-12-20', at(1, 1, 0, 0, 2027))).toBe('Sun, 20 Dec');
+  });
+
+  it("a timestamp's date label is against the calendar, not the day start", () => {
+    // Writing an entry at 01:00 on the 17th: its date is the 17th, "Today".
+    expect(dateLabel(at(17, 1, 0), at(17, 2, 0))).toBe('Today');
+    expect(dateLabel(at(16, 23, 0), at(17, 2, 0))).toBe('Yesterday');
+    expect(dateLabel(at(14, 9, 0), at(17, 2, 0))).toBe('Wed, 14 Oct');
+    expect(dateLabel(at(31, 23, 0, 11, 2026), at(1, 1, 0, 0, 2027))).toBe('Yesterday');
+    expect(dateLabel(at(20, 9, 0, 11, 2026), at(1, 1, 0, 0, 2027))).toBe('Sun, 20 Dec 2026');
+  });
+
   it('knows yesterday across a month and a year boundary', () => {
     expect(dayLabel('2026-09-30', at(1, 8, 0))).toBe('Yesterday');
     expect(dayLabel('2025-12-31', at(1, 8, 0, 0))).toBe('Yesterday');
@@ -197,6 +229,33 @@ describe('groupByDay', () => {
 
   it('is empty for an empty log', () => {
     expect(groupByDay([], 0)).toEqual([]);
+  });
+
+  it('groups an entry at 01:00 with the day before', () => {
+    const entries = [
+      trip('eve', at(15, 21, 0), 'a', 'b'),
+      trip('home', at(16, 1, 0), 'b', 'a'),
+      trip('morning', at(16, 8, 0), 'a', 'c'),
+    ];
+    const groups = groupByDay(entries, at(16, 19, 0));
+    expect(groups.map((g) => [g.key, g.label, g.entries.map((e) => e.id)])).toEqual([
+      ['2026-10-16', 'Today', ['morning']],
+      ['2026-10-15', 'Yesterday', ['home', 'eve']],
+    ]);
+  });
+
+  it("at 02:00 Today still shows the evening's trips", () => {
+    const entries = [trip('eve', at(15, 21, 0), 'a', 'b'), trip('home', at(16, 1, 0), 'b', 'a')];
+    const groups = groupByDay(entries, at(16, 2, 0));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.label).toBe('Today');
+    expect(groups[0]!.key).toBe('2026-10-15');
+  });
+
+  it('with the day starting at 00:00, groups by calendar date', () => {
+    setDayStart(0);
+    const entries = [trip('eve', at(15, 21, 0), 'a', 'b'), trip('home', at(16, 1, 0), 'b', 'a')];
+    expect(groupByDay(entries, at(16, 19, 0)).map((g) => g.label)).toEqual(['Today', 'Yesterday']);
   });
 });
 
@@ -341,40 +400,60 @@ describe('todayLine', () => {
 });
 
 describe('periodStart', () => {
-  // Fri 16 Oct 2026.
+  // Fri 16 Oct 2026. The day starts at 03:30 by default (lib/dayStart).
   const now = at(16, 19, 0);
 
-  it('starts today at local midnight', () => {
-    expect(periodStart('today', now)).toBe(at(16, 0, 0));
-    expect(periodStart('today', at(16, 0, 0))).toBe(at(16, 0, 0));
-    expect(periodStart('today', at(16, 23, 59))).toBe(at(16, 0, 0));
+  it('starts today at the day-start time, 03:30', () => {
+    expect(periodStart('today', now)).toBe(at(16, 3, 30));
+    expect(periodStart('today', at(16, 3, 30))).toBe(at(16, 3, 30));
+    expect(periodStart('today', at(16, 23, 59))).toBe(at(16, 3, 30));
   });
 
-  it('puts a drive just before midnight on the day it started', () => {
+  it('at 02:00 it is still yesterday', () => {
+    expect(periodStart('today', at(17, 2, 0))).toBe(at(16, 3, 30));
+    expect(periodStart('today', at(17, 3, 29))).toBe(at(16, 3, 30));
+  });
+
+  it('puts the drive home after midnight on the evening it belongs to', () => {
     const entries = [
       trip('late', at(15, 23, 40), 'x', 'y', { distanceKm: 12 }),
-      trip('early', at(16, 0, 10), 'y', 'x', { distanceKm: 5 }),
+      trip('home', at(16, 1, 10), 'y', 'x', { distanceKm: 5 }),
+      trip('morning', at(16, 8, 0), 'x', 'z', { distanceKm: 7 }),
     ];
     const today = summarize(entries, periodStart('today', now), Infinity);
     expect(today.trips).toBe(1);
-    expect(today.distanceKm).toBe(5);
+    expect(today.distanceKm).toBe(7);
+    // Looking at 02:00 on the 16th, "today" is still the 15th's evening.
+    const lateNight = summarize(entries, periodStart('today', at(16, 2, 0)), Infinity);
+    expect(lateNight.trips).toBe(3);
   });
 
-  it('starts the week on Monday at local midnight', () => {
-    expect(periodStart('week', now)).toBe(at(12, 0, 0));
+  it('starts the week on Monday at 03:30', () => {
+    expect(periodStart('week', now)).toBe(at(12, 3, 30));
   });
 
-  it('treats Sunday as the end of the week, and Monday as its own start', () => {
-    expect(periodStart('week', at(18, 23, 0))).toBe(at(12, 0, 0));
-    expect(periodStart('week', at(19, 0, 0))).toBe(at(19, 0, 0));
+  it('treats Sunday and the small hours of Monday as the end of the week', () => {
+    expect(periodStart('week', at(18, 23, 0))).toBe(at(12, 3, 30));
+    expect(periodStart('week', at(19, 3, 0))).toBe(at(12, 3, 30));
+    expect(periodStart('week', at(19, 3, 30))).toBe(at(19, 3, 30));
   });
 
   it('crosses a month boundary', () => {
     // Thu 1 Oct 2026 → Mon 28 Sep.
-    expect(periodStart('week', at(1, 10, 0))).toBe(at(28, 0, 0, 8));
+    expect(periodStart('week', at(1, 10, 0))).toBe(at(28, 3, 30, 8));
   });
 
-  it('starts the month on the 1st', () => {
+  it('starts the month on the 1st at 03:30; the 1st at 01:00 is last month', () => {
+    expect(periodStart('month', now)).toBe(at(1, 3, 30));
+    expect(periodStart('month', at(1, 1, 0, 10))).toBe(at(1, 3, 30));
+    expect(periodStart('month', at(1, 4, 0, 10))).toBe(at(1, 3, 30, 10));
+  });
+
+  it('with the day starting at 00:00, periods are calendar ones', () => {
+    setDayStart(0);
+    expect(periodStart('today', now)).toBe(at(16, 0, 0));
+    expect(periodStart('today', at(17, 0, 10))).toBe(at(17, 0, 0));
+    expect(periodStart('week', at(19, 0, 0))).toBe(at(19, 0, 0));
     expect(periodStart('month', now)).toBe(at(1, 0, 0));
   });
 
