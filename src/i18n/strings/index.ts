@@ -8,8 +8,10 @@ import { app } from './app';
 import { chat } from './chat';
 import { common } from './common';
 import { components } from './components';
+import { estimate } from './estimate';
 import { form } from './form';
 import { lib } from './lib';
+import { odometer } from './odometer';
 import { services } from './services';
 import { stats } from './stats';
 import { summary } from './summary';
@@ -27,6 +29,8 @@ const AREAS = [
   ai,
   chat,
   stats,
+  odometer,
+  estimate,
 ] as const;
 
 type Merge<T extends readonly object[]> = T extends readonly [

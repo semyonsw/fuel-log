@@ -19,6 +19,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Alert, Linking, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { OdometerReminder } from '../components/OdometerReminder';
 import { EntryRow } from '../components/EntryRow';
 import { splitUnit } from '../components/format';
 import { Fabs } from '../components/Fabs';
@@ -116,6 +117,7 @@ export function LogScreen({
         todayLine={todayLine(today)}
       />
       <Recorder entries={entries} now={now} onTripRecorded={onTripRecorded} />
+      <OdometerReminder />
     </View>
   );
 

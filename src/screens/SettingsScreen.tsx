@@ -16,6 +16,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiSection } from '../components/AiSection';
 import { DataSection } from '../components/DataSection';
+import { DayStartSection } from '../components/DayStartSection';
+import { OdometerSection } from '../components/OdometerSection';
 import { t } from '../i18n';
 import { SectionLabel } from '../components/ui';
 import { effectiveKmPerLiter } from '../lib/fuel';
@@ -62,6 +64,10 @@ export function SettingsScreen() {
         </View>
         <Text style={styles.hint}>{t('app.settings.consumptionHint')}</Text>
       </View>
+
+      <OdometerSection />
+
+      <DayStartSection />
 
       <AiSection />
 

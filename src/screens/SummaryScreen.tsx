@@ -34,9 +34,11 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MonthBars, RouteTable, TrendLine } from '../components/Charts';
+import { CostEstimateSection } from '../components/CostEstimateSection';
 import { openDayPicker } from '../components/DayPicker';
 import { dayBounds, splitUnit } from '../components/format';
 import { useHoldRepeat } from '../components/HoldRepeat';
+import { OdometerStats } from '../components/OdometerStats';
 import { ChevronIcon, DropIcon } from '../components/icons';
 import { Segmented, Tap } from '../components/ui';
 import { useNow } from '../components/useNow';
@@ -252,6 +254,8 @@ export function SummaryScreen({
 
       <Calculator entries={entries} />
 
+      <CostEstimateSection />
+
       {days.length > 0 ? (
         <>
           <Text style={[styles.label, styles.section]}>{t('summary.byDay')}</Text>
@@ -316,6 +320,8 @@ export function SummaryScreen({
       </Tap>
 
       <Statistics entries={entries} kmPerL={kmPerL} now={now} />
+
+      <OdometerStats />
     </ScrollView>
   );
 }
