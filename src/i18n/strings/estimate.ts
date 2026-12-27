@@ -17,6 +17,8 @@ export const estimate = defineStrings({
     'Log a refuel with Range after refueling, after a range reading, to start the estimate.',
   'estimate.emptyHow':
     'Each refuel’s AMD ÷ the range it added gives a cost per km; every refuel you log refines it.',
+  // Odometer km priced at the estimate (Summary → Odometer).
+  'estimate.approx': '≈ {amd}',
   'estimate.modeAmd': 'AMD → km',
   'estimate.modeKm': 'km → AMD',
   'estimate.money': 'Money',

@@ -16,7 +16,7 @@
  *    because everything written by the app itself is already well-formed.
  */
 
-import type { Entry, Odometer, OdometerReading, TrackPoint } from '../types';
+import type { Entry, NamedSpot, Odometer, OdometerReading, TrackPoint } from '../types';
 
 /** Refuel fields 1.7.x recorded and this build dropped; stripped so they do not ride along forever. */
 const RETIRED_REFUEL_KEYS = ['station', 'address', 'grade', 'odometerKm'];
@@ -52,6 +52,7 @@ function sanitizeEntry(raw: unknown): Entry | undefined {
       r.stops = Array.isArray(r.stops) ? r.stops.filter(isString) : [];
       keepIf(r, ['distanceKm'], nonNegative);
       keepIf(r, ['track'], (t) => Array.isArray(t) && t.every(isPoint));
+      keepIf(r, ['fromAuto', 'toAuto'], (v) => v === true);
       return r as unknown as Entry;
     case 'reading':
       return nonNegative(r.rangeKm) ? (r as unknown as Entry) : undefined;
@@ -102,4 +103,24 @@ export function sanitizeOdometer(raw: unknown): Odometer {
     }
   }
   return setup ? { setup, readings } : { readings };
+}
+
+/**
+ * Named spots as read back: each needs an id, a non-blank name and real
+ * coordinates, or it is dropped (a spot nobody can be matched to is noise).
+ * A repeated id keeps its first row, as with odometer readings.
+ */
+export function sanitizeSpots(raw: unknown): NamedSpot[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NamedSpot[] = [];
+  const seen = new Set<string>();
+  for (const r of raw as Row[]) {
+    if (typeof r !== 'object' || r === null) continue;
+    if (typeof r.id !== 'string' || typeof r.name !== 'string' || r.name.trim() === '') continue;
+    if (!finite(r.lat) || !finite(r.lon) || Math.abs(r.lat) > 90 || Math.abs(r.lon) > 180) continue;
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    out.push({ id: r.id, name: r.name.trim(), lat: r.lat, lon: r.lon });
+  }
+  return out;
 }

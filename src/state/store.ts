@@ -29,6 +29,9 @@
  * written before it existed has no `odometer` key and reads as "not set up";
  * a bad one is cleaned by `sanitizeOdometer` the same way.
  *
+ * Named spots (the user's names for places, lib/spots) ride along the same
+ * way: a blob without `spots` reads as none.
+ *
  * ── SELECTORS MUST BE STABLE ─────────────────────────────────────────────
  *
  * zustand 5 on React 19 compares selector results by identity, and a selector
@@ -39,8 +42,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { sanitizeEntries, sanitizeOdometer } from '../lib/sanitize';
-import type { Entry, Odometer, OdometerReading, OdometerSetup } from '../types';
+import { sanitizeEntries, sanitizeOdometer, sanitizeSpots } from '../lib/sanitize';
+import type { Learned } from '../lib/spots';
+import type { Entry, NamedSpot, Odometer, OdometerReading, OdometerSetup } from '../types';
 import { LOG_KEY, persistStorage } from './legacyStorage';
 
 export const STORAGE_KEY = LOG_KEY;
@@ -63,6 +67,12 @@ interface LogState {
   removeOdometerReading: (id: string) => void;
   /** Wholesale, for backup import. */
   setOdometer: (odometer: Odometer) => void;
+  spots: NamedSpot[];
+  /** Spots and the trips renamed with them, in one write (from lib/spots). */
+  applyLearned: (learned: Learned) => void;
+  removeSpot: (id: string) => void;
+  /** Wholesale, for backup import. */
+  setSpots: (spots: NamedSpot[]) => void;
 }
 
 export const useLog = create<LogState>()(
@@ -96,12 +106,27 @@ export const useLog = create<LogState>()(
           odometer: { ...s.odometer, readings: s.odometer.readings.filter((x) => x.id !== id) },
         })),
       setOdometer: (odometer) => set({ odometer }),
+      spots: [],
+      applyLearned: ({ spots, renamed }) =>
+        set((s) => {
+          const byId = new Map<string, Entry>(renamed.map((e) => [e.id, e]));
+          return {
+            spots,
+            entries: byId.size ? s.entries.map((e) => byId.get(e.id) ?? e) : s.entries,
+          };
+        }),
+      removeSpot: (id) => set((s) => ({ spots: s.spots.filter((x) => x.id !== id) })),
+      setSpots: (spots) => set({ spots }),
     }),
     {
       name: STORAGE_KEY,
       version: 1,
       storage: persistStorage,
-      partialize: (state) => ({ entries: state.entries, odometer: state.odometer }),
+      partialize: (state) => ({
+        entries: state.entries,
+        odometer: state.odometer,
+        spots: state.spots,
+      }),
       // Nothing stored (first launch) keeps what is in memory; anything stored is
       // trusted only as far as `sanitizeEntries` vouches for it.
       merge: (persisted, current) =>
@@ -111,6 +136,7 @@ export const useLog = create<LogState>()(
               ...current,
               entries: sanitizeEntries((persisted as { entries?: unknown }).entries),
               odometer: sanitizeOdometer((persisted as { odometer?: unknown }).odometer),
+              spots: sanitizeSpots((persisted as { spots?: unknown }).spots),
             },
       // Called after every rehydrate — with nothing stored, and after an error too.
       onRehydrateStorage: () => () => {

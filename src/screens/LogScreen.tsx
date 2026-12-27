@@ -41,11 +41,13 @@ import {
 import { effectiveKmPerLiter, periodFuelCost, tripEstimates } from '../lib/fuel';
 import { formatKm } from '../lib/numbers';
 import { guessEnds } from '../lib/placeGuess';
+import { addressAt } from '../services/geocode';
 import { liveDistanceKm, startTracking, stopTracking, useTracking } from '../services/tracking';
 import { useSettings } from '../state/settings';
 import { useLog } from '../state/store';
 import { colors, fonts, radius, spacing, TOUCH } from '../theme';
 import type { Entry } from '../types';
+import type { PendingAddresses } from './EntryForm';
 
 type Section = { key: string; title: string; data: Entry[] };
 
@@ -63,6 +65,7 @@ export function LogScreen({
   onTripRecorded: (
     draft: Draft,
     markers: { from?: boolean; to?: boolean; distance?: boolean },
+    addresses: Promise<PendingAddresses>,
   ) => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -150,9 +153,9 @@ export function LogScreen({
 /**
  * Start recording, and when that is refused say why and offer the way out. A
  * trip already recording is left alone: starting again would wipe the route
- * recorded so far.
+ * recorded so far. App.tsx also runs it for the "Start trip" notification.
  */
-async function startTrip(): Promise<void> {
+export async function startTrip(): Promise<void> {
   if (useTracking.getState().startedAt !== null) return;
   const r = await startTracking();
   if (r === 'started') return;
@@ -181,6 +184,7 @@ function Recorder({
   onTripRecorded: (
     draft: Draft,
     markers: { from?: boolean; to?: boolean; distance?: boolean },
+    addresses: Promise<PendingAddresses>,
   ) => void;
 }) {
   const startedAt = useTracking((s) => s.startedAt);
@@ -197,12 +201,18 @@ function Recorder({
     setBusy(true);
     const { track, distanceKm } = await stopTracking();
     setBusy(false);
-    const names = guessEnds(entries, track);
-    onTripRecorded(draftFromTrack(track, distanceKm, Date.now(), names), {
-      from: !!names.from,
-      to: !!names.to,
-      distance: track.length > 1,
-    });
+    const names = guessEnds(entries, track, useLog.getState().spots);
+    // Ends nothing nearby names are looked up as street addresses, without
+    // holding the form: it opens now and fills them in when the answer comes.
+    const addresses = Promise.all([
+      names.from || track.length === 0 ? undefined : addressAt(track[0]),
+      names.to || track.length === 0 ? undefined : addressAt(track[track.length - 1]),
+    ]).then(([from, to]) => ({ from, to }));
+    onTripRecorded(
+      draftFromTrack(track, distanceKm, Date.now(), names),
+      { from: !!names.from, to: !!names.to, distance: track.length > 1 },
+      addresses,
+    );
   };
 
   if (startedAt === null) {

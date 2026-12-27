@@ -19,6 +19,12 @@
  * once the sheet has slid in, so the keyboard is already up for the one
  * number GPS cannot know (see `leadsWithRange`).
  *
+ * An end nothing nearby could name is looked up as a street address while the
+ * form is already open (`addresses`), and filled in only if the user has not
+ * typed in that field meanwhile. Saving a tracked trip with a name the user
+ * changed pins that name to the spot (lib/spots `learnSpots`), so the next
+ * trip there, and earlier ones still showing the address, get it too.
+ *
  * Keyboard: the window resizes (softwareKeyboardLayoutMode "resize"), but with
  * edge-to-edge that isn't guaranteed on every Android version, so the sheet
  * also sits in a KeyboardAvoidingView with "padding". That behaviour measures
@@ -60,6 +66,7 @@ import { currentRangeKm, nextRangeBaseline, rangeUsedById } from '../lib/entries
 import { effectiveKmPerLiter, tripFuelEstimate } from '../lib/fuel';
 import { trackDistanceKm } from '../lib/geo';
 import { newId } from '../lib/id';
+import { learnSpots } from '../lib/spots';
 import { formatAmd, formatKm, formatLiters, parseNumber } from '../lib/numbers';
 import { formatDelta } from '../components/format';
 import { t, type StringKey } from '../i18n';
@@ -89,6 +96,9 @@ const TITLE: Record<EntryKind, [StringKey, StringKey]> = {
   refuel: ['form.title.newRefuel', 'form.title.editRefuel'],
 };
 
+/** Street addresses looked up after Stop; undefined where none was needed or found. */
+export type PendingAddresses = { from?: string; to?: string };
+
 /** Where a pre-filled value came from, shown next to its label. */
 export type FormMarkers = Partial<
   Record<'range' | 'distance' | 'at' | 'from' | 'to' | 'perLiter', string>
@@ -99,6 +109,7 @@ export function EntryForm({
   initial,
   initialMarkers,
   fromGpsStop = false,
+  addresses,
   onClose,
 }: {
   editing?: Entry;
@@ -107,6 +118,7 @@ export function EntryForm({
   initialMarkers?: FormMarkers;
   /** Opened by Stop on a GPS recording: lead with a big, focused Range left. */
   fromGpsStop?: boolean;
+  addresses?: Promise<PendingAddresses>;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -115,6 +127,7 @@ export function EntryForm({
   const update = useLog((s) => s.update);
   const remove = useLog((s) => s.remove);
   const consumption = useSettings((s) => s.consumption);
+  const applyLearned = useLog((s) => s.applyLearned);
 
   const [id] = useState(() => editing?.id ?? newId());
   const [draft, setDraft] = useState<Draft>(() =>
@@ -174,7 +187,33 @@ export function EntryForm({
     );
   }, [result, entries, id, consumption]);
 
+  // What From/To held before the user touched them: the pre-fill (address
+  // included once it lands) or the entry as stored. A name that differs from
+  // this on save is one the user chose, and is pinned to the spot.
+  const prefilled = useRef({ from: draft.from, to: draft.to });
+  const touched = useRef({ from: false, to: false });
+  const swapped = useRef(false);
+  useEffect(() => {
+    let live = true;
+    addresses?.then((found) => {
+      if (!live) return;
+      for (const end of ['from', 'to'] as const) {
+        const address = found[end];
+        if (!address || touched.current[end]) continue;
+        const auto = end === 'from' ? 'fromAuto' : 'toAuto';
+        prefilled.current[end] = address;
+        setDraft((d) => (d[end] === '' ? { ...d, [end]: address, [auto]: address } : d));
+        setMarkers((m) => ({ ...m, [end]: t('places.addressMarker') }));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [addresses]);
+
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    const k: string = key;
+    if (k === 'from' || k === 'to') touched.current[k] = true;
     setDraft((d) => ({ ...d, [key]: value }));
     // Editing a pre-filled field makes it the user's own value.
     if (key in markers) setMarkers((m) => ({ ...m, [key]: undefined }));
@@ -232,13 +271,37 @@ export function EntryForm({
     }
     if (editing) update(result.entry);
     else add(result.entry);
+    const log = useLog.getState();
+    const learned = swapped.current
+      ? undefined
+      : learnSpots({
+          entries: log.entries,
+          spots: log.spots,
+          saved: result.entry,
+          previous: prefilled.current,
+          newId,
+        });
+    if (learned) applyLearned(learned);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     onClose();
   };
 
   /** Return trip: B → A with the stops in reverse (and the route, if recorded). */
-  const swap = () =>
-    setDraft((d) => ({ ...d, from: d.to, to: d.from, stops: [...d.stops].reverse() }));
+  const swap = () => {
+    touched.current = { from: true, to: true };
+    // The track is not reversed, so after a swap From names the track's last
+    // point: pinning it at the first would rename the spot at Work "Home".
+    swapped.current = !swapped.current;
+    // An address stays an address on the other end; it is not the user's name.
+    setDraft((d) => ({
+      ...d,
+      from: d.to,
+      to: d.from,
+      stops: [...d.stops].reverse(),
+      fromAuto: d.toAuto,
+      toAuto: d.fromAuto,
+    }));
+  };
 
   const places = [draft.from, ...draft.stops, draft.to];
   /** Every place on the form except the one at `index`, for chip exclusion. */

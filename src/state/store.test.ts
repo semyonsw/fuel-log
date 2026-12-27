@@ -19,7 +19,7 @@ const stored = (state: unknown) =>
 
 beforeEach(async () => {
   await flush();
-  useLog.setState({ entries: [], odometer: { readings: [] }, hydrated: false });
+  useLog.setState({ entries: [], odometer: { readings: [] }, spots: [], hydrated: false });
   await AsyncStorage.removeItem(STORAGE_KEY);
 });
 
@@ -68,13 +68,13 @@ describe('edits', () => {
 });
 
 describe('persistence', () => {
-  it('writes only the entries and the odometer, under fuel-log/v1, version 1', async () => {
+  it('writes only the entries, the odometer and the spots, under fuel-log/v1, version 1', async () => {
     useLog.getState().add(reading('r1', 0, 122));
     await flush();
     const blob = JSON.parse((await AsyncStorage.getItem(STORAGE_KEY))!);
     expect(blob).toEqual({
       version: 1,
-      state: { entries: [reading('r1', 0, 122)], odometer: { readings: [] } },
+      state: { entries: [reading('r1', 0, 122)], odometer: { readings: [] }, spots: [] },
     });
   });
 
@@ -205,5 +205,36 @@ describe('sanitizeEntries', () => {
     expect(sanitizeEntries(undefined)).toEqual([]);
     expect(sanitizeEntries({})).toEqual([]);
     expect(sanitizeEntries('[]')).toEqual([]);
+  });
+});
+
+describe('named spots', () => {
+  const home = { id: 'h', name: 'Home', lat: 40.2, lon: 44.5 };
+
+  it('applies learnt spots and renamed trips in one write', () => {
+    useLog.getState().add(reading('r1', 0, 122));
+    useLog.getState().add(trip('t1', 1, 'Mashtots Ave 5', 'b', { fromAuto: true }));
+    useLog.getState().applyLearned({
+      spots: [home],
+      renamed: [trip('t1', 1, 'Home', 'b')],
+    });
+    expect(useLog.getState().spots).toEqual([home]);
+    expect(useLog.getState().entries.find((e) => e.id === 't1')).toEqual(
+      trip('t1', 1, 'Home', 'b'),
+    );
+    expect(useLog.getState().entries).toHaveLength(2);
+    useLog.getState().removeSpot('h');
+    expect(useLog.getState().spots).toEqual([]);
+  });
+
+  it('a blob from before spots reads as none; spots survive a relaunch', async () => {
+    useLog.setState({ spots: [home] });
+    await stored({ entries: [reading('r1', 0, 122)] });
+    await useLog.persist.rehydrate();
+    expect(useLog.getState().spots).toEqual([]);
+
+    await stored({ entries: [], spots: [home, { id: 'bad', name: 'x' }] });
+    await useLog.persist.rehydrate();
+    expect(useLog.getState().spots).toEqual([home]);
   });
 });

@@ -36,6 +36,14 @@ export interface TripEntry extends EntryBase {
    * every entry written before tracking existed.
    */
   track?: TrackPoint[];
+  /**
+   * Set when `from` / `to` is still the street address the phone looked up for
+   * the track's end, not a name the user chose. Only these are renamed when the
+   * user later names a spot nearby (lib/spots); a name the user typed is never
+   * overwritten by one typed on another trip.
+   */
+  fromAuto?: true;
+  toAuto?: true;
 }
 
 /** One GPS fix: degrees, and epoch ms. */
@@ -82,4 +90,17 @@ export interface OdometerSetup {
 export interface Odometer {
   setup?: OdometerSetup;
   readings: OdometerReading[];
+}
+
+/**
+ * A place the user named ("Home", "Anna's"), pinned where a tracked trip
+ * started or ended when they typed the name. A new track ending within
+ * lib/spots' radius of it is filled with that name. Kept beside the log, not
+ * derived from it, so the name outlives the trip it was typed on.
+ */
+export interface NamedSpot {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
 }

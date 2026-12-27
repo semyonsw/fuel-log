@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.semyonsw.fuellog'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.carautostart"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // HeadlessJsTaskService: the receiver wakes the JS without an Activity.
+  implementation 'com.facebook.react:react-android'
+}

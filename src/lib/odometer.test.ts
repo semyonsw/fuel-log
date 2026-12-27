@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Odometer, OdometerReading } from '../types';
-import { DEFAULT_DAY_START_MIN, getDayStart } from './dayStart';
+import { DEFAULT_DAY_START_MIN, getDayStart, setDayStart } from './dayStart';
 import { reading, refuel, trip } from './entries.fixtures';
 import {
   addDays,
+  allPeriodKm,
   comparisonTotals,
   DAY_MS,
   dayMonth,
@@ -15,7 +16,11 @@ import {
   MAX_ODOMETER_KM,
   odometerPoints,
   parseOdometerKm,
+  periodAxisLabel,
   periodKm,
+  periodsSincePurchase,
+  periodTitle,
+  periodYearMark,
   projection,
   purchaseDay,
   readingsNewestFirst,
@@ -345,6 +350,115 @@ describe('periodKm', () => {
 
   it('always returns at least the current period', () => {
     expect(periodKm({ readings: [] }, 'week', d(10), 0)).toHaveLength(1);
+  });
+});
+
+describe('allPeriodKm', () => {
+  /** With another day start for one test; the module default is restored after. */
+  const withDayStart = (min: number, fn: () => void) => {
+    setDayStart(min);
+    try {
+      fn();
+    } finally {
+      setDayStart(DEFAULT_DAY_START_MIN);
+    }
+  };
+
+  it('is empty when not set up', () => {
+    expect(allPeriodKm({ readings: [] }, 'week', d(10))).toEqual([]);
+    expect(periodsSincePurchase({ readings: [] }, 'month', d(10))).toBe(0);
+  });
+
+  it('every week from the purchase week to the current one, oldest first', () => {
+    // Bought Monday 2 Nov (stored at midnight); now Wednesday 25 Nov.
+    const o = odo(d(2, 0, 0), 1000, r('a', d(23, 12), 1300));
+    const weeks = allPeriodKm(o, 'week', d(25));
+    expect(weeks.map((w) => w.start)).toEqual([mon(2), mon(9), mon(16), mon(23)]);
+    expect(weeks[weeks.length - 1].end).toBe(mon(30));
+  });
+
+  it('the purchase DATE picks the first period, not the midnight it is stored at', () => {
+    // Monday 00:00 is still Sunday's app day at 03:30, but a car bought on
+    // Monday has no km in the week before.
+    expect(periodsSincePurchase(odo(d(2, 0, 0), 0), 'week', d(4))).toBe(1);
+    // Bought on Sunday 1 Nov: that week (from Monday 26 Oct) is the first.
+    const sun = allPeriodKm(odo(d(1, 0, 0), 0), 'week', d(4));
+    expect(sun.map((w) => w.start)).toEqual([mon(26, 9), mon(2)]);
+    // Bought on the 1st: that month, not the one before.
+    const months = allPeriodKm(odo(d(1, 0, 0), 0), 'month', d(20, 12, 0, 11));
+    expect(months.map((m) => m.start)).toEqual([d(1, 3, 30), d(1, 3, 30, 11)]);
+  });
+
+  it('follows the day start: Monday 02:00 is last week at 03:30, this week at midnight', () => {
+    const o = odo(d(2, 0, 0), 0);
+    expect(periodsSincePurchase(o, 'week', d(30, 2, 0))).toBe(4);
+    withDayStart(0, () => {
+      expect(periodsSincePurchase(o, 'week', d(30, 2, 0))).toBe(5);
+      expect(allPeriodKm(o, 'week', d(30, 2, 0))[0].start).toBe(d(2, 0, 0));
+    });
+  });
+
+  it('months across a year boundary', () => {
+    const o = odo(d(20, 0, 0, 8, 2025), 0);
+    const months = allPeriodKm(o, 'month', d(27, 12, 0, 11, 2026));
+    expect(months).toHaveLength(16);
+    expect(months[0].start).toBe(d(1, 3, 30, 8, 2025));
+    expect(months[15].start).toBe(d(1, 3, 30, 11, 2026));
+  });
+
+  it('a car bought this week has just the current week', () => {
+    expect(allPeriodKm(odo(d(24, 0, 0), 0), 'week', d(25))).toHaveLength(1);
+  });
+
+  it('the bars add up to the km since purchase (midnight day start, nothing cut)', () => {
+    withDayStart(0, () => {
+      const o = odo(d(3, 0, 0), 500, r('a', d(11, 18), 900), r('b', d(5, 7, 0, 11), 2100));
+      const total = (p: { km?: number }[]) => p.reduce((s, x) => s + (x.km ?? 0), 0);
+      expect(total(allPeriodKm(o, 'week', d(20, 12, 0, 11)))).toBeCloseTo(1600);
+      expect(total(allPeriodKm(o, 'month', d(20, 12, 0, 11)))).toBeCloseTo(1600);
+    });
+  });
+
+  // Meaningful under a DST zone (CI runs it in the local zone; try
+  // TZ=America/New_York): 2026's spring and autumn changes fall inside.
+  it('a whole year of weeks: every start Monday at day start, tiling with no gap', () => {
+    const o = odo(new Date(2026, 0, 1).getTime(), 0);
+    const weeks = allPeriodKm(o, 'week', new Date(2026, 11, 27, 12).getTime());
+    expect(weeks).toHaveLength(52);
+    for (let i = 0; i < weeks.length; i++) {
+      const s = new Date(weeks[i].start);
+      expect([s.getDay(), s.getHours(), s.getMinutes()], s.toString()).toEqual([1, 3, 30]);
+      if (i > 0) expect(weeks[i].start).toBe(weeks[i - 1].end);
+    }
+    expect(weeks[0].start).toBe(new Date(2025, 11, 29, 3, 30).getTime());
+  });
+
+  it('stops at a guard for an absurd purchase date', () => {
+    const o = odo(new Date(1900, 0, 1).getTime(), 0);
+    expect(periodsSincePurchase(o, 'week', d(10))).toBe(2000);
+  });
+});
+
+describe('period labels', () => {
+  it('axis: Monday as day.month for weeks, short month for months', () => {
+    expect(periodAxisLabel({ start: mon(7, 11) }, 'week')).toBe('7.12');
+    expect(periodAxisLabel({ start: d(1, 3, 30, 11) }, 'month')).toBe('Dec');
+  });
+
+  it('marks the first bar and each new year only', () => {
+    const p = [d(1, 3, 30, 10, 2025), d(1, 3, 30, 11, 2025), d(1, 3, 30, 0, 2026)].map((start) => ({
+      start,
+    }));
+    expect(p.map((_, i) => periodYearMark(p, i))).toEqual([2025, undefined, 2026]);
+    expect(periodYearMark([], 0)).toBeUndefined();
+  });
+
+  it('title: week of, with the year only when it is not this year; months in full', () => {
+    expect(periodTitle({ start: mon(7, 11) }, 'week', d(10, 12, 0, 11))).toBe('Week of 7 Dec');
+    expect(periodTitle({ start: mon(7, 11) }, 'week', d(10, 12, 0, 0, 2027))).toBe(
+      'Week of 7 Dec 2026',
+    );
+    expect(periodTitle({ start: d(1, 3, 30, 11) }, 'month', d(10))).toBe('December 2026');
   });
 });
 

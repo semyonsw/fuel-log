@@ -51,6 +51,13 @@ export type Draft = {
   perLiter: string;
   /** A recorded GPS route rides along untouched; only trips keep it. */
   track?: TrackPoint[];
+  /**
+   * The street address the app filled into `from` / `to` itself. The saved
+   * trip is marked auto-filled at that end only while the field still holds
+   * exactly this (see TripEntry.fromAuto): any edit makes it the user's name.
+   */
+  fromAuto?: string;
+  toAuto?: string;
   note: string;
 };
 
@@ -156,7 +163,7 @@ export function draftFromTrack(
   track: TrackPoint[],
   distanceKm: number,
   now: number,
-  names: { from?: string; to?: string } = {},
+  names: { from?: string; to?: string; fromAuto?: true; toAuto?: true } = {},
 ): Draft {
   return {
     ...emptyDraft('trip', now),
@@ -164,6 +171,8 @@ export function draftFromTrack(
     distance: track.length > 1 ? String(Math.round(distanceKm * 10) / 10) : '',
     from: names.from ?? '',
     to: names.to ?? '',
+    ...(names.fromAuto && names.from ? { fromAuto: names.from } : {}),
+    ...(names.toAuto && names.to ? { toAuto: names.to } : {}),
   };
 }
 
@@ -182,6 +191,8 @@ export function draftFromEntry(e: Entry): Draft {
     draft.to = e.to;
     draft.distance = str(e.distanceKm);
     if (e.track) draft.track = e.track;
+    if (e.fromAuto) draft.fromAuto = e.from;
+    if (e.toAuto) draft.toAuto = e.to;
   } else if (e.kind === 'refuel') {
     draft.liters = str(e.liters);
     // An old refuel saved with no price shows both money fields empty: there
@@ -291,6 +302,12 @@ export function validateDraft(
         ...(distance.value !== undefined ? { distanceKm: distance.value } : {}),
         ...(range.value !== undefined ? { rangeKm: range.value } : {}),
         ...(d.track && d.track.length > 0 ? { track: d.track } : {}),
+        ...(d.fromAuto !== undefined && normalizePlace(d.fromAuto) === from
+          ? { fromAuto: true as const }
+          : {}),
+        ...(d.toAuto !== undefined && normalizePlace(d.toAuto) === to
+          ? { toAuto: true as const }
+          : {}),
       },
     };
   }

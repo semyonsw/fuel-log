@@ -73,7 +73,7 @@ describe('guessPlace', () => {
   const work = { lat: 40.1777, lon: 44.5126, t: 0 };
   const log = [trip('t', 0, 'home', 'work', { track: [home, work] }), trip('u', 1, 'x', 'y')];
 
-  it('names a point within 250 m of a known trip end', () => {
+  it('names a point within 200 m of a known trip end', () => {
     expect(guessPlace(log, { lat: home.lat + 0.001, lon: home.lon, t: 9 })).toBe('home');
     expect(guessEnds(log, [work, home])).toEqual({ from: 'work', to: 'home' });
   });

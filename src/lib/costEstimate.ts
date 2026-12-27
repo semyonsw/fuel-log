@@ -33,7 +33,9 @@
  * is visible and can be fixed in the log.
  */
 
+import { t } from '../i18n';
 import type { Entry } from '../types';
+import { formatAmd } from './numbers';
 
 export type CostPoint = {
   id: string;
@@ -163,4 +165,25 @@ export function formatRate(n: number): string {
   if (!Number.isFinite(n)) return '—';
   const fixed = (Math.round(n * 10) / 10).toFixed(1);
   return fixed.endsWith('.0') ? fixed.slice(0, -2) : fixed;
+}
+
+/** The AMD per km to price driven km with; undefined while no refuel gives one. */
+export function rateOf(est: CostEstimate): number | undefined {
+  return est.ok && finitePos(est.amdPerKm) ? est.amdPerKm : undefined;
+}
+
+/**
+ * "≈ 1 500 AMD": what `km` of driving costs at the refuel-based rate, for the
+ * odometer averages and bars. Undefined without a rate or a km figure, so the
+ * screen shows nothing rather than a made-up 0. Zero km is a real figure
+ * (a week parked) and costs "≈ 0 AMD".
+ */
+export function approxCost(
+  amdPerKm: number | undefined,
+  km: number | undefined,
+): string | undefined {
+  if (!finitePos(amdPerKm) || typeof km !== 'number' || !Number.isFinite(km) || km < 0) {
+    return undefined;
+  }
+  return t('estimate.approx', { amd: formatAmd(km * amdPerKm) });
 }

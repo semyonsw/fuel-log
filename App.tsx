@@ -19,7 +19,10 @@
  * everything has loaded, so a half-read store is never written out.
  *
  * `services/tracking` is imported for its side effect: the background GPS
- * task must be defined before anything mounts.
+ * task must be defined before anything mounts. `services/carAutoStart` too:
+ * it registers the headless task that starts a trip when the car connects.
+ * A tap on its "Start trip" notification lands here and runs the same start
+ * as the button on History.
  */
 
 import { StatusBar } from 'expo-status-bar';
@@ -29,6 +32,7 @@ import { ActivityIndicator, Animated, BackHandler, StyleSheet, Text, View } from
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import './src/services/tracking';
+import { startCarAutoStartSync, watchStartRequests } from './src/services/carAutoStart';
 import { LogTabIcon, SettingsTabIcon, SummaryTabIcon } from './src/components/icons';
 import { Tap } from './src/components/ui';
 import { t, type StringKey } from './src/i18n';
@@ -38,8 +42,8 @@ import { startAutoBackup } from './src/services/backup';
 import { loadApiKey } from './src/services/secrets';
 import { restoreTracking } from './src/services/tracking';
 import { ChatScreen } from './src/screens/ChatScreen';
-import { EntryForm, type FormMarkers } from './src/screens/EntryForm';
-import { LogScreen } from './src/screens/LogScreen';
+import { EntryForm, type FormMarkers, type PendingAddresses } from './src/screens/EntryForm';
+import { LogScreen, startTrip } from './src/screens/LogScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { SummaryScreen } from './src/screens/SummaryScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
@@ -59,6 +63,8 @@ type FormState = {
   markers?: FormMarkers;
   /** Opened by Stop on a GPS recording (the form then leads with Range left). */
   fromGpsStop?: boolean;
+  /** Street addresses still being looked up for the ends GPS could not name. */
+  addresses?: Promise<PendingAddresses>;
   key: string;
 } | null;
 
@@ -99,6 +105,14 @@ function Shell() {
     Promise.all([loadApiKey(), restoreTracking()]).finally(() => setExtrasReady(true));
   }, []);
   useEffect(() => (ready ? startAutoBackup() : undefined), [ready]);
+  useEffect(() => (ready ? startCarAutoStartSync() : undefined), [ready]);
+  useEffect(() => {
+    if (!ready || !onboarded) return;
+    return watchStartRequests(() => {
+      setTab('history');
+      void startTrip();
+    });
+  }, [ready, onboarded]);
 
   const openNew = useCallback(() => setForm({ key: `new-${Date.now()}` }), []);
   const openEdit = useCallback((entry: Entry) => setForm({ editing: entry, key: entry.id }), []);
@@ -107,16 +121,22 @@ function Shell() {
     [],
   );
   const openRecorded = useCallback(
-    (draft: Draft, m: { from?: boolean; to?: boolean; distance?: boolean }) => {
+    (
+      draft: Draft,
+      m: { from?: boolean; to?: boolean; distance?: boolean },
+      addresses: Promise<PendingAddresses>,
+    ) => {
       const mark = t('app.fromGps');
+      const address = t('places.addressMarker');
       setForm({
         initial: draft,
         markers: {
-          ...(m.from ? { from: mark } : {}),
-          ...(m.to ? { to: mark } : {}),
+          ...(m.from ? { from: draft.fromAuto ? address : mark } : {}),
+          ...(m.to ? { to: draft.toAuto ? address : mark } : {}),
           ...(m.distance ? { distance: mark } : {}),
         },
         fromGpsStop: true,
+        addresses,
         key: `gps-${Date.now()}`,
       });
     },
@@ -201,6 +221,7 @@ function Shell() {
           initial={form.initial}
           initialMarkers={form.markers}
           fromGpsStop={form.fromGpsStop}
+          addresses={form.addresses}
           onClose={closeForm}
         />
       ) : null}

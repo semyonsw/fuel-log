@@ -6,6 +6,8 @@
  *                     estimates use. Blank means "derive it from the log", and
  *                     the placeholder shows that derived figure so the user can
  *                     see what blank currently means.
+ *   Places            the user's named spots, to rename or delete (PlacesSection).
+ *   Auto-start trips  start recording when the car connects (AutoStartSection).
  *   AI chat           the Gemini API key and model (AiSection).
  *   Data              export / import / backup folder (DataSection).
  */
@@ -15,9 +17,11 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiSection } from '../components/AiSection';
+import { AutoStartSection } from '../components/AutoStartSection';
 import { DataSection } from '../components/DataSection';
 import { DayStartSection } from '../components/DayStartSection';
 import { OdometerSection } from '../components/OdometerSection';
+import { PlacesSection } from '../components/PlacesSection';
 import { t } from '../i18n';
 import { SectionLabel } from '../components/ui';
 import { versionLabel } from '../lib/appVersion';
@@ -67,6 +71,10 @@ export function SettingsScreen() {
       </View>
 
       <OdometerSection />
+
+      <PlacesSection />
+
+      <AutoStartSection />
 
       <DayStartSection />
 

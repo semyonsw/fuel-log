@@ -88,4 +88,18 @@ export const odometer = defineStrings({
   'odometer.stats.comparePartial': 'part of week',
   'odometer.stats.compareTotal': 'Altogether: {used} of range used for {odo} driven ({pct}%).',
   'odometer.stats.weekOf': 'Week of {day}',
+  'odometer.stats.costNeed':
+    'For a ≈ AMD cost next to these km, log a refuel with its price and Range after refueling.',
+  'odometer.stats.costHint': '≈ costs use the Cost estimate above: {rate} AMD per km.',
+  'odometer.stats.openWeeks': 'km per week. Opens every week since the purchase.',
+  'odometer.stats.openMonths': 'km per month. Opens every month since the purchase.',
+  'odometer.stats.showAll': 'Tap for all',
+  'odometer.stats.allWeeks': 'Every week',
+  'odometer.stats.allMonths': 'Every month',
+  'odometer.stats.close': 'Close chart',
+  'odometer.stats.noData': 'No readings cover this period.',
+  'odometer.stats.partial': 'Readings cover only part of this period.',
+  'odometer.stats.barA11y': '{period}: {km}',
+  'odometer.stats.barA11yNone': '{period}: no data',
+  'odometer.stats.selectHint': 'Swipe sideways for older periods. Tap a bar for its km and cost.',
 });

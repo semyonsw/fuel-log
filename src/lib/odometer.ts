@@ -36,7 +36,7 @@
 
 import { t, type StringKey } from '../i18n';
 import type { Entry, Odometer, OdometerReading, OdometerSetup } from '../types';
-import { logicalDate, monthStart, weekStart } from './dayStart';
+import { dayNamed, logicalDate, monthStart, weekStart } from './dayStart';
 import { dayLabel, logicalDayKey, rangeUsedById } from './entries';
 import { parseGrouped } from './numbers';
 
@@ -313,6 +313,66 @@ export function periodKm(
     });
   }
   return out;
+}
+
+/** A guard against a looping enumeration: 2 000 weeks is 38 years. */
+const MAX_PERIODS = 2000;
+
+/**
+ * How many weeks or months the full-screen chart shows: from the one the
+ * purchase falls in to the current one, both included (at least 1).
+ *
+ * The purchase is a calendar DATE stored at midnight, which the 03:30 day
+ * start would file under the evening before; bought on a Monday, that would
+ * open the chart with a sliver of the previous week. So the first period is
+ * the one containing the logical day NAMED after the purchase date, the same
+ * reading `sincePurchase` gives it. The few hours of interpolated km before
+ * that day start are the only thing the full chart leaves out.
+ */
+export function periodsSincePurchase(odo: Odometer, unit: 'week' | 'month', now: number): number {
+  if (!odo.setup || !finite(odo.setup.purchasedAt)) return 0;
+  const bound = unit === 'week' ? weekStart : monthStart;
+  const first = bound(dayNamed(new Date(odo.setup.purchasedAt)));
+  let n = 1;
+  while (n < MAX_PERIODS && bound(now, 1 - n) > first) n++;
+  return n;
+}
+
+/** Every week or month since the purchase, oldest first; empty when not set up. */
+export function allPeriodKm(odo: Odometer, unit: 'week' | 'month', now: number): PeriodKm[] {
+  const n = periodsSincePurchase(odo, unit, now);
+  return n === 0 ? [] : periodKm(odo, unit, now, n);
+}
+
+/**
+ * Under a bar: "7.12" for a week (its Monday), "Dec" for a month. The year
+ * is not repeated under every bar; `periodYearMark` says where it changes.
+ */
+export function periodAxisLabel(p: { start: number }, unit: 'week' | 'month'): string {
+  return unit === 'week'
+    ? shortDate(p.start)
+    : t(`lib.month.${new Date(p.start).getMonth()}` as StringKey);
+}
+
+/**
+ * The year to print under a bar where a scrolled chart enters a new year (or
+ * at its first bar), so a long strip of weeks can be placed; else undefined.
+ */
+export function periodYearMark(periods: { start: number }[], i: number): number | undefined {
+  const year = new Date(periods[i]?.start ?? NaN).getFullYear();
+  if (!Number.isFinite(year)) return undefined;
+  if (i === 0) return year;
+  return new Date(periods[i - 1].start).getFullYear() !== year ? year : undefined;
+}
+
+/** "Week of 7 Dec" / "December 2026": the selected bar's name. Weeks of other years add the year. */
+export function periodTitle(p: { start: number }, unit: 'week' | 'month', now: number): string {
+  const d = new Date(p.start);
+  if (unit === 'month')
+    return `${t(`lib.monthFull.${d.getMonth()}` as StringKey)} ${d.getFullYear()}`;
+  const day = dayMonth(p.start);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return t('odometer.stats.weekOf', { day: sameYear ? day : `${day} ${d.getFullYear()}` });
 }
 
 // ── PROJECTION ───────────────────────────────────────────────────────────

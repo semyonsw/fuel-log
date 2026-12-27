@@ -34,6 +34,7 @@ import {
   buildBackup,
   canPruneBackups,
   importedOdometer,
+  importedSpots,
   importedSettings,
   mergeById,
   mergeChats,
@@ -62,6 +63,7 @@ function currentBackup(now: number): Backup {
   return buildBackup({
     entries: useLog.getState().entries,
     odometer: useLog.getState().odometer,
+    spots: useLog.getState().spots,
     chats: useChats.getState().chats,
     settings: { consumption: s.consumption, geminiModel: s.geminiModel },
     apiKey: s.apiKey,
@@ -166,7 +168,8 @@ export function startAutoBackup(): () => void {
   if (dir) chain = chain.then(() => writeLegacyCopy(dir));
   const unsubs = [
     useLog.subscribe(
-      (s, p) => (s.entries !== p.entries || s.odometer !== p.odometer) && schedule(),
+      (s, p) =>
+        (s.entries !== p.entries || s.odometer !== p.odometer || s.spots !== p.spots) && schedule(),
     ),
     useChats.subscribe((s, p) => s.chats !== p.chats && schedule()),
     useSettings.subscribe(
@@ -218,6 +221,7 @@ export async function applyBackup(b: ImportedBackup, mode: 'merge' | 'replace') 
     updated = m.updated;
   }
   log.setOdometer(importedOdometer(log.odometer, b.odometer, mode));
+  log.setSpots(importedSpots(log.spots, b.spots, mode));
   const s = useSettings.getState();
   const next = importedSettings(s, b.settings, mode);
   s.set({ ...next, geminiModel: resolveModel(next.geminiModel) });

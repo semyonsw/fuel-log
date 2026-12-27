@@ -10,25 +10,33 @@
  *   Comparison       per week, odometer km vs the dashboard range the log says
  *                    was used over the same days, and their ratio
  *
+ * Tapping a bar card opens PeriodChartFullscreen with every week or month
+ * since the purchase. Next to the averages, the total and the bars, "≈ AMD"
+ * prices the km at the refuel-based cost estimate (lib/costEstimate); with no
+ * usable refuel yet there is no rate, so no money is shown, only a line on
+ * how to get one.
+ *
  * All numbers come from lib/odometer. With no purchase set, or only the
  * purchase and no reading yet, it says what to do instead of showing zeros.
  * Always the CURRENT periods, whatever day the Summary is showing: these are
  * figures about the car, not about the selected day.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { t, type StringKey } from '../i18n';
+import { approxCost, costEstimate, formatRate, rateOf } from '../lib/costEstimate';
 import { dayKey, dayLabel, logicalDayKey } from '../lib/entries';
 import { formatKm } from '../lib/numbers';
 import {
+  allPeriodKm,
   comparisonTotals,
   dayMonth,
   formatOdometer,
+  periodAxisLabel,
   periodKm,
   projection,
-  shortDate,
   sincePurchase,
   weeklyComparison,
   type WeekCompare,
@@ -37,6 +45,7 @@ import { useLog } from '../state/store';
 import { colors, fonts, radius, spacing } from '../theme';
 import { splitUnit } from './format';
 import { PeriodBars } from './OdometerCharts';
+import { PeriodChartFullscreen } from './PeriodChartFullscreen';
 import { useNow } from './useNow';
 
 const WEEKS = 8;
@@ -55,6 +64,12 @@ export function OdometerStats(_props: Record<string, never> = {}) {
     () => weeklyComparison(odometer, entries, now, WEEKS),
     [odometer, entries, now],
   );
+  const rate = useMemo(() => rateOf(costEstimate(entries)), [entries]);
+  const [open, setOpen] = useState<'week' | 'month' | undefined>(undefined);
+  // Only while the full chart is open: years of weeks are not worth working
+  // out on every Summary render.
+  const all = useMemo(() => (open ? allPeriodKm(odometer, open, now) : []), [odometer, open, now]);
+  const cost = (km: number | undefined) => approxCost(rate, km);
 
   const heading = <Text style={[styles.label, styles.section]}>{t('odometer.stats.title')}</Text>;
 
@@ -91,6 +106,7 @@ export function OdometerStats(_props: Record<string, never> = {}) {
               to: formatOdometer(since.latestKm),
             })}
           </Text>
+          <Cost text={cost(since.totalKm)} />
         </View>
         <View style={styles.tile}>
           <Text style={styles.label}>{t('odometer.stats.owned')}</Text>
@@ -102,27 +118,58 @@ export function OdometerStats(_props: Record<string, never> = {}) {
             })}
           </Text>
         </View>
-        <Tile label="odometer.stats.perDay" value={formatKm(since.perDay)} />
-        <Tile label="odometer.stats.perWeek" value={formatOdometer(since.perWeek ?? 0)} />
-        <Tile label="odometer.stats.perMonth" value={formatOdometer(since.perMonth ?? 0)} />
+        <Tile
+          label="odometer.stats.perDay"
+          value={formatKm(since.perDay)}
+          cost={cost(since.perDay)}
+        />
+        <Tile
+          label="odometer.stats.perWeek"
+          value={formatOdometer(since.perWeek ?? 0)}
+          cost={cost(since.perWeek)}
+        />
+        <Tile
+          label="odometer.stats.perMonth"
+          value={formatOdometer(since.perMonth ?? 0)}
+          cost={cost(since.perMonth)}
+        />
       </View>
       <Text style={styles.hint}>{t('odometer.stats.avgHint', { day: latestDay })}</Text>
+      <Text style={styles.hint}>
+        {rate !== undefined
+          ? t('odometer.stats.costHint', { rate: formatRate(rate) })
+          : t('odometer.stats.costNeed')}
+      </Text>
 
       <PeriodBars
         title={t('odometer.stats.weeks')}
         periods={weeks}
-        label={(p) => shortDate(p.start)}
+        label={(p) => periodAxisLabel(p, 'week')}
         format={formatOdometer}
         empty={t('odometer.stats.noBars')}
+        cost={cost}
+        onPress={() => setOpen('week')}
+        accessibilityLabel={t('odometer.stats.openWeeks')}
       />
       <PeriodBars
         title={t('odometer.stats.months')}
         periods={months}
-        label={(p) => t(`lib.month.${new Date(p.start).getMonth()}` as StringKey)}
+        label={(p) => periodAxisLabel(p, 'month')}
         format={formatOdometer}
         empty={t('odometer.stats.noBars')}
+        cost={cost}
+        onPress={() => setOpen('month')}
+        accessibilityLabel={t('odometer.stats.openMonths')}
       />
       <Text style={styles.hint}>{t('odometer.stats.barsHint')}</Text>
+      <PeriodChartFullscreen
+        visible={open !== undefined}
+        onClose={() => setOpen(undefined)}
+        unit={open ?? 'week'}
+        periods={all}
+        amdPerKm={rate}
+        now={now}
+      />
 
       <Text style={[styles.label, styles.section]}>{t('odometer.stats.projection')}</Text>
       <View style={styles.card}>
@@ -219,14 +266,25 @@ function Big({ value }: { value: string }) {
   );
 }
 
-function Tile({ label, value }: { label: StringKey; value: string }) {
+function Tile({ label, value, cost }: { label: StringKey; value: string; cost?: string }) {
   return (
     <View style={styles.tile}>
       <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit>
         {t(label)}
       </Text>
       <Big value={value} />
+      <Cost text={cost} />
     </View>
+  );
+}
+
+/** "≈ 1 500 AMD" under a figure; nothing at all without a cost estimate. */
+function Cost({ text }: { text: string | undefined }) {
+  if (!text) return null;
+  return (
+    <Text style={styles.cost} numberOfLines={1} adjustsFontSizeToFit>
+      {text}
+    </Text>
   );
 }
 
@@ -279,6 +337,7 @@ const styles = StyleSheet.create({
   },
   tileUnit: { color: colors.muted, fontFamily: fonts.ui, fontSize: 15, fontWeight: '600' },
   sub: { color: colors.muted, fontFamily: fonts.num, fontSize: 13, fontWeight: '500' },
+  cost: { color: colors.accent, fontFamily: fonts.num, fontSize: 14, fontWeight: '700' },
   card: {
     backgroundColor: colors.surface,
     borderWidth: 1,

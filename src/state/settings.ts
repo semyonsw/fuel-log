@@ -12,6 +12,10 @@
  *                 default 03:30, so a late drive home counts for the evening).
  *   odoSnoozedUntil  the History odometer reminder stays hidden until then
  *                 (epoch ms), after the user dismisses it.
+ *   autoStart…    start recording when this paired Bluetooth device (the car)
+ *                 connects (lib/autoStart). The name is only for showing;
+ *                 the address is what matches. Mirrored to native code by
+ *                 services/carAutoStart, since the receiver runs without JS.
  *
  * Keys 1.7.x stored that this build dropped (budgets, language) are left out
  * of `partialize`, so the next write drops them.
@@ -40,6 +44,9 @@ interface SettingsState {
   onboarded: boolean;
   dayStartMin: number;
   odoSnoozedUntil?: number;
+  autoStartEnabled: boolean;
+  autoStartCarAddress?: string;
+  autoStartCarName?: string;
   lastBackup?: BackupStatus;
   apiKey: string;
   hydrated: boolean;
@@ -53,6 +60,7 @@ export const useSettings = create<SettingsState>()(
       geminiModel: DEFAULT_MODEL,
       onboarded: false,
       dayStartMin: DEFAULT_DAY_START_MIN,
+      autoStartEnabled: false,
       apiKey: '',
       hydrated: false,
       set: (patch) => set(patch),
@@ -68,6 +76,9 @@ export const useSettings = create<SettingsState>()(
         onboarded: s.onboarded,
         dayStartMin: s.dayStartMin,
         odoSnoozedUntil: s.odoSnoozedUntil,
+        autoStartEnabled: s.autoStartEnabled,
+        autoStartCarAddress: s.autoStartCarAddress,
+        autoStartCarName: s.autoStartCarName,
         lastBackup: s.lastBackup,
       }),
       // Only known keys are taken, so a 1.7.x blob's budgets/language never
@@ -84,6 +95,15 @@ export const useSettings = create<SettingsState>()(
           ...(typeof p.onboarded === 'boolean' ? { onboarded: p.onboarded } : {}),
           ...(p.dayStartMin !== undefined ? { dayStartMin: toDayStart(p.dayStartMin) } : {}),
           ...(typeof p.odoSnoozedUntil === 'number' ? { odoSnoozedUntil: p.odoSnoozedUntil } : {}),
+          ...(typeof p.autoStartEnabled === 'boolean'
+            ? { autoStartEnabled: p.autoStartEnabled }
+            : {}),
+          ...(typeof p.autoStartCarAddress === 'string'
+            ? { autoStartCarAddress: p.autoStartCarAddress }
+            : {}),
+          ...(typeof p.autoStartCarName === 'string'
+            ? { autoStartCarName: p.autoStartCarName }
+            : {}),
           ...(typeof p.lastBackup === 'object' &&
           p.lastBackup !== null &&
           typeof p.lastBackup.at === 'number'

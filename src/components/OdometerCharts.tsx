@@ -9,6 +9,10 @@
  *   - A period the readings only partly cover (the current week, or the
  *     week of the first reading) is drawn faded: its figure is real but
  *     incomplete, and a short bar there is not a quiet week.
+ *
+ * The card shows the latest few periods; tapping it opens
+ * PeriodChartFullscreen with every period since the purchase. The header
+ * prices the newest figure at the cost estimate when there is one.
  */
 
 import { useState } from 'react';
@@ -18,6 +22,8 @@ import Svg, { Line, Rect } from 'react-native-svg';
 import type { PeriodKm } from '../lib/odometer';
 import { niceCeil } from '../lib/stats';
 import { colors, fonts, radius, spacing } from '../theme';
+import { ChevronIcon } from './icons';
+import { Tap } from './ui';
 
 const BARS_H = 120;
 const BARS_TOP = 18;
@@ -30,6 +36,9 @@ export function PeriodBars({
   label,
   format,
   empty,
+  cost,
+  onPress,
+  accessibilityLabel,
 }: {
   title: string;
   /** Oldest first; the last is the current period. */
@@ -37,6 +46,11 @@ export function PeriodBars({
   label: (p: PeriodKm) => string;
   format: (km: number) => string;
   empty: string;
+  /** "≈ 1 500 AMD" for a km figure, or undefined with no cost estimate. */
+  cost?: (km: number) => string | undefined;
+  /** Opens the full chart; the whole card is the tap target. */
+  onPress?: () => void;
+  accessibilityLabel?: string;
 }) {
   const [w, setW] = useState(0);
   const values = periods.map((p) => p.km ?? 0);
@@ -47,12 +61,20 @@ export function PeriodBars({
   const latest = [...periods].reverse().find((p) => p.km !== undefined)?.km;
   const anyData = periods.some((p) => p.km !== undefined);
 
-  return (
-    <View style={styles.card}>
+  const latestCost = anyData && latest !== undefined ? cost?.(latest) : undefined;
+
+  const body = (
+    <>
       <View style={styles.head}>
-        <Text style={styles.title}>{title}</Text>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>{title}</Text>
+          {onPress ? <ChevronIcon color={colors.muted} /> : null}
+        </View>
         {anyData && latest !== undefined ? (
-          <Text style={styles.latest}>{format(latest)}</Text>
+          <View style={styles.latestBox}>
+            <Text style={styles.latest}>{format(latest)}</Text>
+            {latestCost ? <Text style={styles.latestCost}>{latestCost}</Text> : null}
+          </View>
         ) : null}
       </View>
       {!anyData || top === 0 ? (
@@ -108,7 +130,19 @@ export function PeriodBars({
           </View>
         </>
       )}
-    </View>
+    </>
+  );
+
+  if (!onPress) return <View style={styles.card}>{body}</View>;
+  return (
+    <Tap
+      onPress={onPress}
+      style={styles.card}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+    >
+      {body}
+    </Tap>
   );
 }
 
@@ -128,8 +162,11 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     flexWrap: 'wrap',
   },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   title: { color: colors.text, fontFamily: fonts.ui, fontSize: 15, fontWeight: '700' },
+  latestBox: { alignItems: 'flex-end' },
   latest: { color: colors.accent, fontFamily: fonts.num, fontSize: 15, fontWeight: '700' },
+  latestCost: { color: colors.muted, fontFamily: fonts.num, fontSize: 12, fontWeight: '600' },
   topLabel: {
     position: 'absolute',
     top: 0,

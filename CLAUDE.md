@@ -81,7 +81,8 @@ The manifest merger takes the union of every library's permissions, so the only
 honest permission check reads the built file. Expected: INTERNET, VIBRATE,
 ACCESS_FINE/COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION,
 FOREGROUND_SERVICE(_LOCATION), POST_NOTIFICATIONS, CAMERA (the AI chat reads
-dashboard photos), plus library housekeeping (WAKE_LOCK, ACCESS_NETWORK_STATE,
+dashboard photos), BLUETOOTH_CONNECT (and BLUETOOTH up to
+Android 11; auto-start when the car connects), plus library housekeeping (WAKE_LOCK, ACCESS_NETWORK_STATE,
 READ/WRITE_EXTERNAL_STORAGE from expo-image-picker…). RECORD_AUDIO is blocked
 in app.json.
 

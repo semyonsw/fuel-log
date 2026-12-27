@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { amdToKm, costEstimate, costPoints, formatRate, kmToAmd } from './costEstimate';
+import {
+  amdToKm,
+  approxCost,
+  costEstimate,
+  costPoints,
+  formatRate,
+  kmToAmd,
+  rateOf,
+} from './costEstimate';
 import { at, reading, refuel, trip } from './entries.fixtures';
 import { kmPerLiterPoints } from './fuel';
 
@@ -270,5 +278,32 @@ describe('formatRate', () => {
   it('shows a dash rather than NaN', () => {
     expect(formatRate(NaN)).toBe('—');
     expect(formatRate(Infinity)).toBe('—');
+  });
+});
+
+describe('pricing driven km', () => {
+  it('rateOf: the estimate, or nothing while there is none', () => {
+    expect(rateOf(costEstimate([]))).toBeUndefined();
+    const est = costEstimate([
+      reading('r', at(10, 9, 0), 50),
+      refuel('f', at(10, 10, 0), 20, 10000, 250),
+    ]);
+    expect(rateOf(est)).toBe(50);
+  });
+
+  it('approxCost: "≈" whole AMD, grouped like the rest of the app', () => {
+    expect(approxCost(25, 60)).toBe('≈ 1 500 AMD');
+    expect(approxCost(46.3, 420)).toBe('≈ 19 446 AMD');
+    expect(approxCost(46.3, 12.4)).toBe('≈ 574 AMD');
+    expect(approxCost(30, 0)).toBe('≈ 0 AMD');
+  });
+
+  it('approxCost: no rate or no km figure shows nothing, never a fake 0', () => {
+    expect(approxCost(undefined, 60)).toBeUndefined();
+    expect(approxCost(0, 60)).toBeUndefined();
+    expect(approxCost(Number.NaN, 60)).toBeUndefined();
+    expect(approxCost(25, undefined)).toBeUndefined();
+    expect(approxCost(25, -5)).toBeUndefined();
+    expect(approxCost(25, Number.POSITIVE_INFINITY)).toBeUndefined();
   });
 });

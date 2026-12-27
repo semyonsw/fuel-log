@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Receiving ACL_CONNECTED and listing paired devices: BLUETOOTH up to
+       Android 11, the runtime BLUETOOTH_CONNECT from Android 12. -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+  <application>
+    <!-- Exported because the Bluetooth stack, not the system uid, sends the
+         broadcast. ACL_CONNECTED is a protected broadcast, so only it can. -->
+    <receiver
+      android:name=".CarConnectReceiver"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+      </intent-filter>
+    </receiver>
+    <service
+      android:name=".CarTripService"
+      android:exported="false"
+      android:foregroundServiceType="location" />
+  </application>
+</manifest>

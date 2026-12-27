@@ -6,6 +6,7 @@ import {
   canPruneBackups,
   folderLabel,
   importedOdometer,
+  importedSpots,
   importedSettings,
   isBackupFile,
   mergeById,
@@ -28,6 +29,7 @@ const sample = () =>
       setup: { purchasedAt: at(1, 0, 0), purchaseKm: 78000 },
       readings: [{ id: 'o1', at: at(15, 9, 0), km: 78900 }],
     },
+    spots: [{ id: 's1', name: 'Home', lat: 40.2, lon: 44.5 }],
     chats: [{ ...newChat('c1', 5), messages: [{ id: 'm', role: 'user', text: 'hi', at: 5 }] }],
     settings: { consumption: '8', geminiModel: 'gemini-3.8-flash' },
     apiKey: 'AIza-test',
@@ -105,6 +107,29 @@ describe('backup round trip', () => {
     };
     const parsed = parseBackup(JSON.stringify(b));
     expect(parsed.ok && parsed.backup.odometer).toEqual({ readings: [{ id: 'ok', at: 1, km: 2 }] });
+  });
+
+  it('carries named spots and drops broken ones', () => {
+    const b = {
+      ...sample(),
+      spots: [
+        { id: 's1', name: ' Home ', lat: 40.2, lon: 44.5 },
+        { id: 's2', name: '', lat: 1, lon: 1 },
+        { id: 's3', name: 'x', lat: 'a', lon: 1 },
+        { id: 's1', name: 'dup', lat: 1, lon: 1 },
+        null,
+      ],
+    };
+    const parsed = parseBackup(JSON.stringify(b));
+    expect(parsed.ok && parsed.backup.spots).toEqual([
+      { id: 's1', name: 'Home', lat: 40.2, lon: 44.5 },
+    ]);
+  });
+
+  it('keeps the auto-filled address flags on trips', () => {
+    const t1 = trip('a', 1, 'Mashtots Ave 5', 'Home', { fromAuto: true });
+    const parsed = parseBackup(JSON.stringify({ ...sample(), entries: [t1] }));
+    expect(parsed.ok && parsed.backup.entries).toEqual([t1]);
   });
 
   it('is human-readable (indented)', () => {
@@ -195,6 +220,10 @@ describe('parseBackup of a 2.0.0 file (no chats, no model)', () => {
     expect('odometer' in r.backup).toBe(false);
   });
 
+  it('leaves the spots undefined, so an import leaves the phone ones alone', () => {
+    expect('spots' in r.backup).toBe(false);
+  });
+
   it('an explicit empty chat list is still a list', () => {
     const empty = parseBackup(JSON.stringify({ ...v20File, chats: [] }));
     expect(empty.ok && empty.backup.chats).toEqual([]);
@@ -227,6 +256,23 @@ describe('importedSettings', () => {
       consumption: '8',
       geminiModel: 'a',
     });
+  });
+});
+
+describe('importedSpots', () => {
+  const home = { id: 'h', name: 'Home', lat: 1, lon: 1 };
+  const gym = { id: 'g', name: 'Gym', lat: 2, lon: 2 };
+
+  it('a file without spots leaves the phone ones', () => {
+    expect(importedSpots([home], undefined, 'replace')).toEqual([home]);
+  });
+
+  it('replace takes the file; merge adds by id, the file winning a shared id', () => {
+    expect(importedSpots([home], [gym], 'replace')).toEqual([gym]);
+    expect(importedSpots([home], [gym, { ...home, name: 'My home' }], 'merge')).toEqual([
+      { ...home, name: 'My home' },
+      gym,
+    ]);
   });
 });
 

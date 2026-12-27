@@ -26,6 +26,9 @@ beforeEach(async () => {
     onboarded: false,
     dayStartMin: 210,
     odoSnoozedUntil: undefined,
+    autoStartEnabled: false,
+    autoStartCarAddress: undefined,
+    autoStartCarName: undefined,
     backupDirUri: undefined,
     lastBackup: undefined,
     hydrated: false,
@@ -57,6 +60,7 @@ describe('settings', () => {
       geminiModel: DEFAULT_MODEL,
       onboarded: true,
       dayStartMin: 210,
+      autoStartEnabled: false,
     });
     // The key lives in the keystore, never in AsyncStorage.
     expect(raw).not.toContain('AIza-secret');
@@ -110,6 +114,7 @@ describe('settings', () => {
       geminiModel: DEFAULT_MODEL,
       onboarded: true,
       dayStartMin: 210,
+      autoStartEnabled: false,
     });
   });
 
@@ -137,5 +142,35 @@ describe('settings', () => {
     await stored({ dayStartMin: 17 });
     await useSettings.persist.rehydrate();
     expect(useSettings.getState().dayStartMin).toBe(210);
+  });
+
+  it('keeps the auto-start car and ignores wrong types', async () => {
+    useSettings.getState().set({
+      autoStartEnabled: true,
+      autoStartCarAddress: 'AA:BB:CC:DD:EE:FF',
+      autoStartCarName: 'Toyota',
+    });
+    await flush();
+    const blob = JSON.parse((await AsyncStorage.getItem(SETTINGS_KEY))!);
+    expect(blob.state).toMatchObject({
+      autoStartEnabled: true,
+      autoStartCarAddress: 'AA:BB:CC:DD:EE:FF',
+      autoStartCarName: 'Toyota',
+    });
+    useSettings.setState({ autoStartEnabled: false, autoStartCarAddress: undefined });
+    await flush();
+    await stored({ autoStartEnabled: true, autoStartCarAddress: 'AA:BB', autoStartCarName: 'Car' });
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState()).toMatchObject({
+      autoStartEnabled: true,
+      autoStartCarAddress: 'AA:BB',
+      autoStartCarName: 'Car',
+    });
+    useSettings.setState({ autoStartEnabled: false, autoStartCarAddress: undefined });
+    await flush();
+    await stored({ autoStartEnabled: 'yes', autoStartCarAddress: 5 });
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().autoStartEnabled).toBe(false);
+    expect(useSettings.getState().autoStartCarAddress).toBeUndefined();
   });
 });

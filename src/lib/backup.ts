@@ -3,7 +3,7 @@
  *
  * ── WHAT IS IN IT ────────────────────────────────────────────────────────
  *
- * Entries, the odometer (purchase + readings), AI chats (text only — photos are never kept), the typed
+ * Entries, the odometer (purchase + readings), named spots, AI chats (text only — photos are never kept), the typed
  * consumption, the chosen model, and the Gemini API key. The key is in plain
  * text because the user asked for a backup that restores a fresh install
  * completely; whoever has the file can use the key. Files written by 1.7.x
@@ -32,9 +32,9 @@
  */
 
 import { t } from '../i18n';
-import type { Entry, Odometer } from '../types';
+import type { Entry, NamedSpot, Odometer } from '../types';
 import { sanitizeChats, type Chat } from './chat';
-import { sanitizeEntries, sanitizeOdometer } from './sanitize';
+import { sanitizeEntries, sanitizeOdometer, sanitizeSpots } from './sanitize';
 
 export const BACKUP_APP = 'fuel-log';
 export const BACKUP_FORMAT = 1;
@@ -51,6 +51,7 @@ export type Backup = {
   appVersion: string;
   entries: Entry[];
   odometer: Odometer;
+  spots: NamedSpot[];
   chats: Chat[];
   settings: BackupSettings;
   geminiApiKey: string;
@@ -59,6 +60,7 @@ export type Backup = {
 export function buildBackup(input: {
   entries: Entry[];
   odometer: Odometer;
+  spots: NamedSpot[];
   chats: Chat[];
   settings: BackupSettings;
   apiKey: string;
@@ -72,6 +74,7 @@ export function buildBackup(input: {
     appVersion: input.appVersion,
     entries: input.entries,
     odometer: input.odometer,
+    spots: input.spots,
     chats: input.chats,
     settings: input.settings,
     geminiApiKey: input.apiKey,
@@ -84,10 +87,12 @@ export function serializeBackup(b: Backup): string {
 }
 
 /** A backup as read from a file: fields older files lack are `undefined`, not empty. */
-export type ImportedBackup = Omit<Backup, 'chats' | 'settings' | 'odometer'> & {
+export type ImportedBackup = Omit<Backup, 'chats' | 'settings' | 'odometer' | 'spots'> & {
   chats?: Chat[];
   /** Absent in files written before the odometer existed; the phone's odometer is then left alone. */
   odometer?: Odometer;
+  /** Absent in files written before named spots; the phone's spots are then left alone. */
+  spots?: NamedSpot[];
   settings: Partial<BackupSettings>;
 };
 
@@ -123,6 +128,7 @@ export function parseBackup(text: string): ParsedBackup {
       ...(typeof o.odometer === 'object' && o.odometer !== null
         ? { odometer: sanitizeOdometer(o.odometer) }
         : {}),
+      ...(Array.isArray(o.spots) ? { spots: sanitizeSpots(o.spots) } : {}),
       ...(Array.isArray(o.chats) ? { chats: sanitizeChats(o.chats) } : {}),
       settings: {
         ...(consumption === undefined ? {} : { consumption }),
@@ -194,6 +200,20 @@ export function importedOdometer(
   const setup = phone.setup ?? file.setup;
   const readings = mergeById(phone.readings, file.readings).items;
   return setup ? { setup, readings } : { readings };
+}
+
+/**
+ * Named spots after an import: Replace takes the file's, Merge adds them by id
+ * (the file's copy of a shared id wins, like entries). Two spots of different
+ * ids on the same corner are harmless: the nearest one names the trip.
+ */
+export function importedSpots(
+  phone: NamedSpot[],
+  file: NamedSpot[] | undefined,
+  mode: 'merge' | 'replace',
+): NamedSpot[] {
+  if (!file) return phone;
+  return mode === 'replace' ? file : mergeById(phone, file).items;
 }
 
 /**
