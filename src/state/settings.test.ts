@@ -24,6 +24,8 @@ beforeEach(async () => {
     geminiModel: DEFAULT_MODEL,
     apiKey: '',
     onboarded: false,
+    dayStartMin: 210,
+    odoSnoozedUntil: undefined,
     backupDirUri: undefined,
     lastBackup: undefined,
     hydrated: false,
@@ -54,6 +56,7 @@ describe('settings', () => {
       consumption: '7.5',
       geminiModel: DEFAULT_MODEL,
       onboarded: true,
+      dayStartMin: 210,
     });
     // The key lives in the keystore, never in AsyncStorage.
     expect(raw).not.toContain('AIza-secret');
@@ -119,5 +122,15 @@ describe('settings', () => {
     expect(s.onboarded).toBe(false);
     expect(s.backupDirUri).toBeUndefined();
     expect(s.geminiModel).toBe(DEFAULT_MODEL);
+  });
+
+  it('keeps the day start and odometer snooze, and resets a day start it does not offer', async () => {
+    await stored({ dayStartMin: 240, odoSnoozedUntil: 123 });
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().dayStartMin).toBe(240);
+    expect(useSettings.getState().odoSnoozedUntil).toBe(123);
+    await stored({ dayStartMin: 17 });
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().dayStartMin).toBe(210);
   });
 });

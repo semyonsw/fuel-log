@@ -45,6 +45,7 @@ import { SummaryScreen } from './src/screens/SummaryScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { useChats } from './src/state/chats';
 import { useSettings } from './src/state/settings';
+import { setDayStart } from './src/lib/dayStart';
 import { useLog } from './src/state/store';
 import { colors, fonts, spacing } from './src/theme';
 import type { Entry } from './src/types';
@@ -80,6 +81,11 @@ function Shell() {
   const settingsReady = useSettings((s) => s.hydrated);
   const chatsReady = useChats((s) => s.hydrated);
   const onboarded = useSettings((s) => s.onboarded);
+  const dayStartMin = useSettings((s) => s.dayStartMin);
+  // Set during render, before any screen computes a day boundary. It is only
+  // changed on Settings, and the other tabs mount fresh when opened, so they
+  // always compute with the current value.
+  setDayStart(dayStartMin);
   const [extrasReady, setExtrasReady] = useState(false);
   const [tab, setTab] = useState<Tab>('history');
   const [form, setForm] = useState<FormState>(null);
