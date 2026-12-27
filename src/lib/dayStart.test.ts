@@ -39,7 +39,10 @@ describe('day start', () => {
 
   it('builds day bounds at the day-start time', () => {
     expect(dayStart(at(2026, 12, 28, 1, 0))).toBe(at(2026, 12, 27, 3, 30));
-    expect(dayRange(at(2026, 12, 28, 12))).toEqual([at(2026, 12, 28, 3, 30), at(2026, 12, 29, 3, 30)]);
+    expect(dayRange(at(2026, 12, 28, 12))).toEqual([
+      at(2026, 12, 28, 3, 30),
+      at(2026, 12, 29, 3, 30),
+    ]);
     expect(dayStart(at(2026, 12, 28, 12), -1)).toBe(at(2026, 12, 27, 3, 30));
     // Across a month and a year end.
     expect(dayStart(at(2027, 1, 1, 2), 0)).toBe(at(2026, 12, 31, 3, 30));

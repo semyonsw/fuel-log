@@ -105,7 +105,12 @@ describe('settings', () => {
     useSettings.getState().set({ consumption: '8' });
     await flush();
     const blob = JSON.parse((await AsyncStorage.getItem(SETTINGS_KEY))!);
-    expect(blob.state).toEqual({ consumption: '8', geminiModel: DEFAULT_MODEL, onboarded: true });
+    expect(blob.state).toEqual({
+      consumption: '8',
+      geminiModel: DEFAULT_MODEL,
+      onboarded: true,
+      dayStartMin: 210,
+    });
   });
 
   it('a stored model this build no longer offers reads back as the default', async () => {
