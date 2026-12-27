@@ -599,7 +599,15 @@ export function applyChanges(
     const r = entry
       ? validateDraft(proposalToDraft(v, at, draftFromEntry(entry)), entry.id)
       : validateDraft(proposalToDraft(v, at), newId());
-    if (!r.ok) return saveHint(r.errors);
+    if (!r.ok) {
+      // A card has litres, not a price per litre: when the litres are what is
+      // missing, the form's "Price per litre" error would name a field the card
+      // does not show.
+      const { perLiter, ...rest } = r.errors;
+      return saveHint(
+        perLiter && !rest.liters ? { ...rest, liters: t('form.err.liters') } : r.errors,
+      );
+    }
     (entry ? out.updated : out.added).push(r.entry);
     out.ids.push(r.entry.id);
     return undefined;

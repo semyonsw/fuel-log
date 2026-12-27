@@ -4,10 +4,12 @@ import type { Odometer, OdometerReading } from '../types';
 import { DEFAULT_DAY_START_MIN, getDayStart } from './dayStart';
 import { reading, refuel, trip } from './entries.fixtures';
 import {
+  addDays,
   comparisonTotals,
   DAY_MS,
   dayMonth,
   distanceBetween,
+  elapsedDays,
   formatOdometer,
   issueMessage,
   MAX_ODOMETER_KM,
@@ -280,7 +282,9 @@ describe('distanceBetween', () => {
         0,
         d(30),
       ).km,
-    ).toBe(200);
+      // 100, not 0 + 200: the climb from 400 back to 500 was driven already.
+      // Whichever reading is the typo, the pairs then add up to max − first.
+    ).toBe(100);
   });
 
   it('puts two readings at the same moment at that moment', () => {
@@ -414,9 +418,11 @@ describe('projection', () => {
 
   it('measures the pace over the last 90 days only', () => {
     // A slow first year (10 km/day), then 90 days at 100 km/day.
+    // Calendar dates, not `+ n * DAY_MS`: 90 days of 24 h are not 90 calendar
+    // days when the spring DST change falls inside them.
     const start = new Date(2025, 0, 1).getTime();
-    const mid = start + 365 * DAY_MS;
-    const end = mid + 90 * DAY_MS;
+    const mid = new Date(2026, 0, 1).getTime();
+    const end = new Date(2026, 3, 1).getTime(); // 1 Jan → 1 Apr 2026: 90 days
     const o = odo(start, 0, r('a', mid, 3650), r('b', end, 3650 + 9000));
     const p = projection(o, end)!;
     expect(p.perDay).toBeCloseTo(100);
@@ -531,5 +537,92 @@ describe('weeklyComparison', () => {
       ]),
     ).toEqual({ odoKm: 200, rangeUsedKm: 200, ratio: 1 });
     expect(comparisonTotals([])).toEqual({ odoKm: 0, rangeUsedKm: 0 });
+  });
+});
+
+/**
+ * Each span below crosses every DST change of the zones the suite is run in
+ * (US 8 Mar / 1 Nov, EU 29 Mar / 25 Oct, Lord Howe 5 Apr / 4 Oct 2026), so
+ * with TZ set to any of them a 23 h or 25 h day sits inside.
+ */
+describe('calendar days across DST', () => {
+  const spring = [new Date(2026, 2, 1).getTime(), new Date(2026, 3, 10).getTime()];
+  const autumn = [new Date(2026, 9, 1).getTime(), new Date(2026, 10, 10).getTime()];
+
+  it('elapsedDays counts the days on the calendar, not 24 h blocks', () => {
+    expect(elapsedDays(spring[0], spring[1])).toBe(40);
+    expect(elapsedDays(autumn[0], autumn[1])).toBe(40);
+    expect(elapsedDays(spring[1], spring[0])).toBe(-40);
+    expect(
+      elapsedDays(new Date(2026, 2, 1, 6).getTime(), new Date(2026, 3, 10, 18).getTime()),
+    ).toBe(40.5);
+  });
+
+  it('addDays keeps the wall clock', () => {
+    expect(addDays(spring[0], 40)).toBe(spring[1]);
+    expect(addDays(autumn[1], -40)).toBe(autumn[0]);
+    expect(addDays(spring[0], 40.5)).toBe(new Date(2026, 3, 10, 12).getTime());
+  });
+
+  it('averages and projections use calendar days', () => {
+    // 4000 km over 40 calendar days is 100 a day, whatever the clocks did.
+    for (const [a, b] of [spring, autumn]) {
+      const o = odo(a, 0, r('x', b, 4000));
+      expect(sincePurchase(o, b)!.perDay).toBeCloseTo(100, 9);
+      const p = projection(o, b)!;
+      expect(p.perDay).toBeCloseTo(100, 9);
+      expect(p.basisDays).toBe(40);
+      expect(p.milestoneAt).toBe(addDays(b, 60));
+    }
+  });
+
+  it('a week of readings is enough even when that week had a 23 h day', () => {
+    const a = new Date(2026, 2, 3).getTime();
+    const o = odo(a, 0, r('x', new Date(2026, 2, 10).getTime(), 700));
+    expect(projection(o, new Date(2026, 2, 10).getTime())).toBeDefined();
+  });
+
+  it('the reminder comes back seven calendar days later, at the same clock time', () => {
+    for (const day of [new Date(2026, 2, 5), new Date(2026, 2, 26), new Date(2026, 3, 1)].concat([
+      new Date(2026, 9, 1),
+      new Date(2026, 9, 22),
+      new Date(2026, 9, 29),
+    ])) {
+      const y = day.getFullYear();
+      const m = day.getMonth();
+      const dd = day.getDate();
+      const o = odo(
+        new Date(y, m, dd - 30).getTime(),
+        0,
+        r('x', new Date(y, m, dd, 12).getTime(), 5),
+      );
+      expect(shouldRemindOdometer(o, undefined, new Date(y, m, dd + 7, 11, 59).getTime())).toBe(
+        false,
+      );
+      expect(shouldRemindOdometer(o, undefined, new Date(y, m, dd + 7, 12).getTime())).toBe(true);
+    }
+  });
+});
+
+describe('odd data', () => {
+  it('a merged reading that went down is not counted again on the climb back', () => {
+    // 1000 → 900 (bad import) → 1100: 100 km driven, not 200.
+    const pts = [
+      { at: d(1), km: 1000 },
+      { at: d(2), km: 900 },
+      { at: d(3), km: 1100 },
+    ];
+    expect(distanceBetween(pts, d(1), d(4)).km).toBeCloseTo(100);
+    const o = odo(d(1), 1000, r('a', d(2), 900), r('b', d(3), 1100));
+    const weekKm = periodKm(o, 'week', d(3), 1).reduce((s, p) => s + (p.km ?? 0), 0);
+    expect(weekKm).toBeCloseTo(sincePurchase(o, d(3))!.totalKm);
+  });
+
+  it('a crawl of a few metres a day gives no milestone date instead of an invalid one', () => {
+    const o = odo(d(1, 0, 0), 0, r('a', d(21, 0, 0), 0.000001));
+    const p = projection(o, d(21))!;
+    expect(p.perDay).toBeGreaterThan(0);
+    expect(p.milestoneAt).toBeUndefined();
+    expect(Number.isFinite(p.endOfYearKm)).toBe(true);
   });
 });

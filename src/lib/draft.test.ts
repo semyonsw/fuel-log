@@ -402,6 +402,39 @@ describe('withRefuelDefaults', () => {
     expect(withRefuelDefaults(emptyDraft('trip', now), log).perLiter).toBe('');
   });
 
+  it('reads an old refuel blurred by two-decimal litres as the whole-dram pump price', () => {
+    // 15 000 AMD for 28.30 L (litres typed off the receipt) = 530.035…
+    expect(withRefuelDefaults(blank(), [refuel('a', at(10, 9, 0), 28.3, 15000)]).perLiter).toBe(
+      '530',
+    );
+    // 7 000 AMD at 489 AMD/L is 14.3149 L, typed 14.31: 489.17…
+    expect(withRefuelDefaults(blank(), [refuel('b', at(10, 9, 0), 14.31, 7000)]).perLiter).toBe(
+      '489',
+    );
+  });
+
+  it('keeps a price this form saved exactly as it was typed, decimals included', () => {
+    for (const [total, typed] of [
+      ['15000', '529.5'],
+      ['15000', '530'],
+      ['15000', '528.73'],
+      ['15000', '499.9'],
+      ['1000', '529.99'],
+      ['600', '599.99'],
+    ]) {
+      const saved = validateDraft({ ...blank(), price: total, perLiter: typed }, 'x');
+      if (!saved.ok) throw new Error('expected a valid refuel');
+      expect(withRefuelDefaults(blank(), [saved.entry]).perLiter).toBe(typed);
+    }
+  });
+
+  it('leaves a blurred price far from a whole dram as it is', () => {
+    // 15 000 ÷ 27.5 = 545.45: 0.45 off 545 is more than litres' rounding explains.
+    expect(withRefuelDefaults(blank(), [refuel('a', at(10, 9, 0), 27.5, 15000)]).perLiter).toBe(
+      '545.45',
+    );
+  });
+
   it('the pre-filled price saves like a typed one', () => {
     const log = [refuel('a', at(10, 9, 0), 30, 15000)];
     const d = { ...withRefuelDefaults(blank(), log), price: '10000' };

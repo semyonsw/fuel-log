@@ -214,4 +214,15 @@ describe('sanitizeOdometer', () => {
       }),
     ).toEqual({ readings: [{ id: 'a', at: 1, km: 2 }] });
   });
+
+  it('keeps only the first of readings sharing an id', () => {
+    expect(
+      sanitizeOdometer({
+        readings: [
+          { id: 'a', at: 1, km: 2 },
+          { id: 'a', at: 5, km: 9 },
+        ],
+      }),
+    ).toEqual({ readings: [{ id: 'a', at: 1, km: 2 }] });
+  });
 });

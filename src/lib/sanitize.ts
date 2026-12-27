@@ -89,10 +89,15 @@ export function sanitizeOdometer(raw: unknown): Odometer {
       ? { purchasedAt: s.purchasedAt, purchaseKm: s.purchaseKm as number }
       : undefined;
   const readings: OdometerReading[] = [];
+  // Ids are list keys and what edits and merges match on: a repeated id
+  // (a hand-edited file) keeps its first row only.
+  const seen = new Set<string>();
   if (Array.isArray(o.readings)) {
     for (const r of o.readings as Row[]) {
       if (typeof r !== 'object' || r === null) continue;
       if (typeof r.id !== 'string' || !finite(r.at) || !nonNegative(r.km)) continue;
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
       readings.push({ id: r.id, at: r.at, km: r.km as number });
     }
   }

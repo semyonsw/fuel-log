@@ -45,7 +45,7 @@ export const odometer = defineStrings({
 
   // History reminder card
   'odometer.remind.title': 'What does the odometer say now?',
-  'odometer.remind.text': 'A week since the last reading ({km}, {day}).',
+  'odometer.remind.text': 'Time to update the odometer. Last: {km}, {day}.',
   'odometer.remind.save': 'Save',
   'odometer.remind.later': 'Later',
 

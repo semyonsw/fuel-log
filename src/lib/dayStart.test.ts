@@ -77,3 +77,33 @@ describe('day start', () => {
     expect(dayNamed(logicalDate(at(2026, 12, 28, 2)))).toBe(dayStart(at(2026, 12, 28, 2)));
   });
 });
+
+/**
+ * Every half hour of two years, at every day start Settings offers: the day,
+ * week and month containing a moment really contain it, and periods tile with
+ * no gap or overlap. Run under a DST zone (TZ=Europe/Berlin, America/New_York,
+ * America/Santiago) this is what catches an hour lost on a DST night.
+ */
+describe('day start sweep', () => {
+  const from = at(2026, 1, 1);
+  const to = at(2028, 1, 1);
+  const STEP = 30 * 60_000;
+
+  it('every moment lies in its own day, week and month', () => {
+    for (const startMin of [0, 30, 60, 90, 120, 150, 210, 360]) {
+      for (let t = from; t < to; t += STEP) {
+        const [a, b] = dayRange(t, 0, startMin);
+        if (!(a <= t && t < b)) throw new Error(`day ${startMin} ${new Date(t).toString()}`);
+        if (dayStart(t, 1, startMin) !== b) throw new Error(`gap ${startMin} ${t}`);
+        const w = weekStart(t, 0, startMin);
+        if (!(w <= t && t < weekStart(t, 1, startMin))) throw new Error(`week ${startMin} ${t}`);
+        const m = monthStart(t, 0, startMin);
+        if (!(m <= t && t < monthStart(t, 1, startMin))) throw new Error(`month ${startMin} ${t}`);
+        // The day is named after the date it starts on.
+        if (logicalDate(t, startMin).getDate() !== new Date(a).getDate()) {
+          throw new Error(`name ${startMin} ${t}`);
+        }
+      }
+    }
+  });
+});

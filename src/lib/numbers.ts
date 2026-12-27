@@ -36,6 +36,22 @@ export function parseNumber(input: string): number | undefined {
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** "78 000", "78,000", "78.000" all as 78 000 — but "1,5" is still 1.5. */
+const GROUPED = /^\d{1,3}([.,]\d{3})+$/;
+
+/**
+ * A number that is never fractional in practice (an odometer, an AMD amount),
+ * as the user types it. `parseNumber` reads a comma as a decimal point
+ * ("33,4 km"), which is right for distances and litres, but nobody writes an
+ * amount to three decimals, so "5,000" here is grouping and means five
+ * thousand. Everything else goes through `parseNumber`.
+ */
+export function parseGrouped(input: string): number | undefined {
+  const compact = input.replace(/\s+/g, '').replace(UNIT, '');
+  if (GROUPED.test(compact)) return Number(compact.replace(/[.,]/g, ''));
+  return parseNumber(input);
+}
+
 /** Rounds to `digits` decimals and drops the zeros a dashboard would not show. */
 function trimmed(n: number, digits: number): string {
   const fixed = n.toFixed(digits);

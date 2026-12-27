@@ -248,6 +248,12 @@ describe('applyChanges: adds (Approve)', () => {
     expect(r).toEqual({ ok: false, problems: [undefined, 'To save, fill in: Total paid'] });
   });
 
+  it('a refuel card without litres asks for Liters, the field the card shows', () => {
+    const rf: Proposal = { ...emptyProposal('refuel'), priceAmd: 9000 };
+    const r = adds([rf]);
+    expect(r).toEqual({ ok: false, problems: ['To save, fill in: Liters'] });
+  });
+
   it('a trip needs its places, like the form', () => {
     const r = adds([{ ...emptyProposal('trip'), distanceKm: 12 }]);
     expect(r).toEqual({ ok: false, problems: ['To save, fill in: From, To'] });

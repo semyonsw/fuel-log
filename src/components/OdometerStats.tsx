@@ -210,7 +210,9 @@ function Comparison({ rows }: { rows: WeekCompare[] }) {
 function Big({ value }: { value: string }) {
   const [num, unit] = splitUnit(value);
   return (
-    <Text style={styles.tileValue}>
+    // One line, shrunk to fit like the Summary's own tiles: "1 523 km" at 30 pt
+    // in half a 360 dp screen would otherwise wrap its unit under the number.
+    <Text style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
       <Text style={styles.tileNum}>{num}</Text>
       <Text style={styles.tileUnit}> {unit}</Text>
     </Text>
@@ -220,7 +222,9 @@ function Big({ value }: { value: string }) {
 function Tile({ label, value }: { label: StringKey; value: string }) {
   return (
     <View style={styles.tile}>
-      <Text style={styles.label}>{t(label)}</Text>
+      <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit>
+        {t(label)}
+      </Text>
       <Big value={value} />
     </View>
   );

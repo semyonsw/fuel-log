@@ -154,3 +154,22 @@ describe('labels', () => {
     expect(navLabel('week', late, 0)).toBe('This week');
   });
 });
+
+describe('minOffset sweep', () => {
+  it('the oldest period reached always holds the oldest entry, and one step on does not', () => {
+    const now = at(2026, 12, 27, 15);
+    for (const startMin of [0, 120, 210]) {
+      setDayStart(startMin);
+      // Every 7 h 10 min back over 15 months: all hours, both DST nights.
+      for (let oldest = now; oldest > at(2025, 9, 1); oldest -= 430 * 60_000) {
+        for (const p of ['today', 'week', 'month'] as const) {
+          const n = minOffset(p, now, oldest);
+          const [a, b] = navBounds(p, now, n);
+          if (!(a <= oldest && oldest < b)) {
+            throw new Error(`${p} ${startMin} ${new Date(oldest).toString()} → ${n}`);
+          }
+        }
+      }
+    }
+  });
+});

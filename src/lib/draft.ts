@@ -94,7 +94,24 @@ export function perLiterText(amdPerLiter: number): string {
 export function withRefuelDefaults(d: Draft, entries: Entry[]): Draft {
   if (d.kind !== 'refuel' || d.perLiter.trim() !== '' || d.liters.trim() !== '') return d;
   const last = latestPricePerLiter(entries);
-  return last === undefined ? d : { ...d, perLiter: perLiterText(last) };
+  return last === undefined ? d : { ...d, perLiter: perLiterText(prefillPrice(last)) };
+}
+
+/**
+ * Refuels saved before the form asked for the price per litre hold litres as
+ * typed off the receipt (two decimals), so their total ÷ litres is a price
+ * blurred by that rounding: 15 000 ÷ 28.30 = 530.04, not the 530 on the pump.
+ * Pre-filled as is, the first refuel after the update would show "530.04" and
+ * carry the blur forward. A price that is NOT a clean two-decimal figure yet
+ * lies within 0.05 % of a whole dram (two-decimal litres of 10 L or more blur
+ * it by less) is read as that whole dram. A refuel saved by this form reads back
+ * as typed to well within that, so a typed 529.5 is left alone.
+ */
+function prefillPrice(amdPerLiter: number): number {
+  const cents = Math.round(amdPerLiter * 100) / 100;
+  if (Math.abs(amdPerLiter - cents) <= amdPerLiter * 1e-6) return amdPerLiter;
+  const whole = Math.round(amdPerLiter);
+  return whole > 0 && Math.abs(amdPerLiter - whole) <= amdPerLiter * 5e-4 ? whole : amdPerLiter;
 }
 
 /**

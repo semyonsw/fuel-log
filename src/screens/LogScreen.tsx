@@ -125,6 +125,8 @@ export function LogScreen({
     <View style={styles.root}>
       <SectionList
         sections={sections}
+        // The odometer card's Save must work on the first tap with the keyboard up.
+        keyboardShouldPersistTaps="handled"
         keyExtractor={(e) => e.id}
         renderItem={renderItem}
         renderSectionHeader={({ section }) => (

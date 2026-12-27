@@ -20,7 +20,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { plural, t, type StringKey } from '../i18n';
 import { amdToKm, costEstimate, formatRate, kmToAmd } from '../lib/costEstimate';
 import { costEstimatePrompt, COST_CHAT_TITLE } from '../lib/costEstimatePrompt';
-import { formatAmd, parseNumber } from '../lib/numbers';
+import { formatAmd, parseGrouped } from '../lib/numbers';
 import { useChatRequest } from '../state/chatRequest';
 import { useLog } from '../state/store';
 import { colors, fonts, radius, spacing, TOUCH } from '../theme';
@@ -152,7 +152,8 @@ function Converter({
   amount: string;
   onAmount: (v: string) => void;
 }) {
-  const n = parseNumber(amount);
+  // AMD amounts and km are typed as whole numbers, so "5,000" is five thousand.
+  const n = parseGrouped(amount);
   const result = mode === 'amd' ? amdToKm(amdPerKm, n) : kmToAmd(amdPerKm, n);
   const label = t(mode === 'amd' ? 'estimate.money' : 'estimate.distance');
 

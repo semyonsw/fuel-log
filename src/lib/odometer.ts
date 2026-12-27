@@ -17,7 +17,8 @@
  * first and last point nothing is known, so nothing is invented: a period no
  * pair covers has no figure (`undefined`), which the screen shows as "no
  * data", not as 0 km. A pair that goes DOWN (only possible from merged
- * imports; the forms refuse it) counts as 0, never as negative driving.
+ * imports; the forms refuse it) counts as 0, never as negative driving, and
+ * the climb back up to the earlier high is not counted twice.
  *
  * ── PACE ─────────────────────────────────────────────────────────────────
  *
@@ -37,7 +38,7 @@ import { t, type StringKey } from '../i18n';
 import type { Entry, Odometer, OdometerReading, OdometerSetup } from '../types';
 import { logicalDate, monthStart, weekStart } from './dayStart';
 import { dayLabel, logicalDayKey, rangeUsedById } from './entries';
-import { parseNumber } from './numbers';
+import { parseGrouped } from './numbers';
 
 export const DAY_MS = 86_400_000;
 /** The History card asks for a new reading once this many days have passed. */
@@ -59,19 +60,9 @@ export type OdoPoint = { at: number; km: number };
 
 // ── INPUT ────────────────────────────────────────────────────────────────
 
-/** "78 000", "78,000", "78.000" all as 78 000 — but "1,5" is still 1.5. */
-const GROUPED = /^\d{1,3}([.,]\d{3})+$/;
-
-/**
- * An odometer number as the user types it. `parseNumber` reads a comma as a
- * decimal point ("33,4 km"), which is right for trip distances but not here:
- * nobody's odometer has three decimals, so "78,000" is grouping and means
- * seventy-eight thousand. Everything else goes through `parseNumber`.
- */
+/** An odometer as typed: "78,000" is seventy-eight thousand (see `parseGrouped`). */
 export function parseOdometerKm(input: string): number | undefined {
-  const compact = input.replace(/\s+/g, '').replace(/km$/i, '');
-  if (GROUPED.test(compact)) return Number(compact.replace(/[.,]/g, ''));
-  return parseNumber(input);
+  return parseGrouped(input);
 }
 
 /**
@@ -169,6 +160,28 @@ export function issueMessage(issue: OdoIssue, now: number): string {
   return t(`odometer.error.${issue.code}`);
 }
 
+// ── CALENDAR DAYS ────────────────────────────────────────────────────────
+
+/** `t` as if the local clock were UTC: every local day is exactly DAY_MS long. */
+const wallMs = (t: number) => t - new Date(t).getTimezoneOffset() * 60_000;
+
+/**
+ * Days from `a` to `b` as the clock on the wall counts them. Dividing a raw
+ * ms difference by DAY_MS would make a span across a DST change 20 days and
+ * an hour, which turns "a week since" into 6 days 23 h and nudges every
+ * average; the user counts calendar days.
+ */
+export function elapsedDays(a: number, b: number): number {
+  return (wallMs(b) - wallMs(a)) / DAY_MS;
+}
+
+/** `at` moved `days` (may be fractional or negative) calendar days, wall clock kept. */
+export function addDays(at: number, days: number): number {
+  const d = new Date(at);
+  d.setMilliseconds(d.getMilliseconds() + days * DAY_MS);
+  return d.getTime();
+}
+
 // ── POINTS AND DISTANCE ──────────────────────────────────────────────────
 
 /** Purchase first, then the readings since, oldest first. Empty when not set up. */
@@ -196,10 +209,15 @@ export function distanceBetween(
   to: number,
 ): { km: number; coveredMs: number } {
   let km = 0;
+  // Measured against the highest km so far, not the previous point: after a
+  // merged reading that went down (1000, 900, 1100) the climb back to 1000
+  // is not driving, so the pairs add up to 100, not 200.
+  let high = points[0]?.km ?? 0;
   for (let i = 0; i + 1 < points.length; i++) {
     const a = points[i];
     const b = points[i + 1];
-    const delta = Math.max(0, b.km - a.km);
+    const delta = Math.max(0, b.km - Math.max(high, a.km));
+    high = Math.max(high, b.km);
     if (b.at === a.at) {
       if (a.at >= from && a.at < to) km += delta;
       continue;
@@ -256,7 +274,7 @@ export function sincePurchase(odo: Odometer, now: number): SincePurchase | undef
   };
   if (points.length < 2) return base;
   // At least one day, so a reading taken on the purchase day is not km/0.
-  const perDay = totalKm / Math.max(1, (latest.at - purchasedAt) / DAY_MS);
+  const perDay = totalKm / Math.max(1, elapsedDays(purchasedAt, latest.at));
   return { ...base, perDay, perWeek: perDay * 7, perMonth: (perDay * 365.25) / 12 };
 }
 
@@ -318,15 +336,19 @@ export function projection(odo: Odometer, now: number): Projection | undefined {
   if (points.length < 2) return undefined;
   const first = points[0];
   const last = points[points.length - 1];
-  if (last.at - first.at < MIN_PROJECTION_DAYS * DAY_MS) return undefined;
-  const windowStart = Math.max(first.at, last.at - PACE_WINDOW_DAYS * DAY_MS);
+  if (elapsedDays(first.at, last.at) < MIN_PROJECTION_DAYS) return undefined;
+  const windowStart = Math.max(first.at, addDays(last.at, -PACE_WINDOW_DAYS));
   // `+ 1` so a jump recorded at the very last moment is inside the window.
   const { km } = distanceBetween(points, windowStart, last.at + 1);
-  const basisDays = (last.at - windowStart) / DAY_MS;
+  const basisDays = elapsedDays(windowStart, last.at);
   const perDay = km / basisDays;
   const nextMilestoneKm = (Math.floor(last.km / MILESTONE_KM) + 1) * MILESTONE_KM;
   const yearEnd = new Date(new Date(now).getFullYear() + 1, 0, 1).getTime();
-  const at = (time: number) => last.km + (perDay * Math.max(0, time - last.at)) / DAY_MS;
+  // A pace of a few metres a day puts the milestone past the end of time
+  // (an Invalid Date on screen); such a date means nothing, so none is shown.
+  const milestoneAt =
+    perDay > 0 ? addDays(last.at, (nextMilestoneKm - last.km) / perDay) : Number.NaN;
+  const at = (time: number) => last.km + perDay * Math.max(0, elapsedDays(last.at, time));
   return {
     perDay,
     perYear: perDay * 365.25,
@@ -334,9 +356,7 @@ export function projection(odo: Odometer, now: number): Projection | undefined {
     estimatedNowKm: at(now),
     endOfYearKm: at(yearEnd),
     nextMilestoneKm,
-    ...(perDay > 0
-      ? { milestoneAt: last.at + ((nextMilestoneKm - last.km) / perDay) * DAY_MS }
-      : {}),
+    ...(Number.isFinite(milestoneAt) ? { milestoneAt } : {}),
   };
 }
 
@@ -355,7 +375,7 @@ export function shouldRemindOdometer(
   if (!odo.setup) return false;
   if (snoozedUntil !== undefined && now < snoozedUntil) return false;
   const latest = Math.max(odo.setup.purchasedAt, ...odo.readings.map((r) => r.at));
-  return now - latest >= REMIND_AFTER_DAYS * DAY_MS;
+  return elapsedDays(latest, now) >= REMIND_AFTER_DAYS;
 }
 
 // ── ODOMETER VS DASHBOARD RANGE ──────────────────────────────────────────

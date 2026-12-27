@@ -130,7 +130,8 @@ export function SummaryScreen({
   const minOff = nav ? minOffset(nav, now, oldest) : 0;
   // Clamped on read, so deleting the oldest entry never leaves a stale step behind.
   const off = clampOffset(offset, minOff);
-  const step = (dir: 1 | -1) => setOffset(clampOffset(off + dir, minOff));
+  // From the latest state, so two quick taps step twice rather than once.
+  const step = (dir: 1 | -1) => setOffset((o) => clampOffset(clampOffset(o, minOff) + dir, minOff));
 
   const [from, to] = useMemo<[number, number]>(
     () =>
